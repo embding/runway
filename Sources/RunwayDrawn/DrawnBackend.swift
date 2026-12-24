@@ -309,7 +309,12 @@ public typealias Win32Backend = DrawnBackend
             let w = child as! DrawnWidget
             if let old = w.parent, old !== c { old.children.removeAll { $0 === w } }
             w.parent = c
-            w.frame = frame
+            if w.frame.size != frame.size, w.document != nil {
+                w.frame = frame
+                w.settleScroll()
+            } else {
+                w.frame = frame
+            }
             list.append(w)
             placed.insert(ObjectIdentifier(w))
         }
@@ -318,8 +323,7 @@ public typealias Win32Backend = DrawnBackend
         if let scroll = c.parent, scroll.document === c {
             c.frame = CGRect(origin: .zero, size: contentSize)
             scroll.contentSize = contentSize
-            let m = scroll.maxScroll
-            scroll.scrollOffset = CGPoint(x: min(scroll.scrollOffset.x, m.x), y: min(scroll.scrollOffset.y, m.y))
+            scroll.settleScroll()
         }
         c.invalidate()
     }

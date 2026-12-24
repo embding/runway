@@ -262,6 +262,8 @@ final class PathBox {
     /// A scroll view's document and position.
     var document: DrawnWidget?
     var scrollOffset: CGPoint = .zero
+    /// An offset past the end of a document that is still to be laid out.
+    var pendingScroll: CGPoint?
 
     // Drawing resources.
     let label = TextBox()
@@ -289,6 +291,7 @@ final class PathBox {
     var focusObserver: (@MainActor (Bool) -> Void)?
     var cursor: CursorKind?
     var scrollObserver: (@MainActor (CGPoint) -> Void)?
+    /// Which scroll bars show.
     var scrollers = (horizontal: true, vertical: true)
     var fieldFocus: (@MainActor (Bool) -> Void)?
     var fieldKey: (@MainActor (KeyPress) -> Bool)?
@@ -362,9 +365,21 @@ final class PathBox {
         return f
     }
 
+    /// Keeps the offset within the document once the view or the document
+    /// changed size, and applies one that was asked for beyond it before.
+    func settleScroll() {
+        let m = maxScroll
+        let p = pendingScroll ?? scrollOffset
+        if let q = pendingScroll, q.x <= m.x + 0.5, q.y <= m.y + 0.5 { pendingScroll = nil }
+        scrollOffset = CGPoint(x: max(0, min(p.x, m.x)), y: max(0, min(p.y, m.y)))
+    }
+
+    /// How far it scrolls each way. Not up to its scroll bars: a view that
+    /// shows none scrolls all the same.
     var maxScroll: CGPoint {
-        CGPoint(x: scrollers.horizontal ? max(0, contentSize.width - frame.width) : 0,
-                y: scrollers.vertical ? max(0, contentSize.height - frame.height) : 0)
+        guard case let .scroll(horizontal, vertical) = kind else { return .zero }
+        return CGPoint(x: horizontal ? max(0, contentSize.width - frame.width) : 0,
+                       y: vertical ? max(0, contentSize.height - frame.height) : 0)
     }
 }
 

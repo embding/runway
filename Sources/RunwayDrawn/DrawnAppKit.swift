@@ -462,6 +462,8 @@ extension DrawnBackend: AppKitBackend {
     public func setScrollOffset(_ scroll: NativeWidget, _ offset: CGPoint) {
         let w = widget(scroll)
         let m = w.maxScroll
+        // Until the document is laid out its extent is unknown: keep the request.
+        w.pendingScroll = offset.x > m.x + 0.5 || offset.y > m.y + 0.5 ? offset : nil
         let p = CGPoint(x: max(0, min(offset.x, m.x)), y: max(0, min(offset.y, m.y)))
         guard p != w.scrollOffset else { return }
         w.scrollOffset = p

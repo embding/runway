@@ -679,7 +679,11 @@ extension GTKBackend: AppKitBackend {
         gtk_text_view_set_bottom_margin(o, Int32(c.insets.bottom))
         gtk_widget_set_can_focus(tv, c.selectable || c.editable ? 1 : 0)
         box(view).setClass("rw-textview-clear", !c.drawsBackground)
-        if c.drawsBackground, let bg = c.background { applyColorClass(tv, bg, property: "background-color", prefix: "rw-tvbg-") }
+        if c.drawsBackground, let bg = c.background {
+            applyColorClass(tv, bg, property: "background-color", prefix: "rw-tvbg-")
+        } else if let old = Self.appliedColor[ObjectIdentifier(s)]?.removeValue(forKey: "rw-tvbg-") {
+            runway_widget_remove_css(tv, old)
+        }
         if let caret = c.caretColor { applyColorClass(tv, caret, property: "caret-color", prefix: "rw-tvcaret-") }
         if c.insets != s.textConfig.insets {
             // A tag's margins replace the view's, so they include its insets.

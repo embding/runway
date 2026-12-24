@@ -9,6 +9,8 @@ import Dispatch
 import Glibc
 #elseif os(Windows)
 import WinSDK
+// Only for Darwin's error codes (an extension): its socket calls would clash with Winsock's.
+import struct RunwayFoundation.timeval
 #endif
 
 // MARK: Endpoints
@@ -214,71 +216,6 @@ public final class NWParameters: @unchecked Sendable, CustomDebugStringConvertib
     public var debugDescription: String { transport == Int32(NWParameters.dgram) ? "udp" : (tls ? "tls" : "tcp") }
 }
 
-// MARK: Sockets
-
-enum Sock {
-    static var lastError: NWError { .posix(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-
-    /// Socket address(es) for an endpoint (resolving names).
-    static func addresses(_ e: NWEndpoint, type: Int32) -> Result<[(Int32, Data)], NWError> {
-        #if os(Linux)
-        switch e {
-        case .unix(let path):
-            var a = sockaddr_un()
-            a.sun_family = sa_family_t(AF_UNIX)
-            let bytes = Array(path.utf8)
-            guard bytes.count < MemoryLayout.size(ofValue: a.sun_path) else { return .failure(.posix(.ENAMETOOLONG)) }
-            withUnsafeMutableBytes(of: &a.sun_path) { raw in for (i, b) in bytes.enumerated() { raw[i] = b } }
-            return .success([(AF_UNIX, withUnsafeBytes(of: &a) { Data($0) })])
-        case .hostPort(let host, let port):
-            var hints = addrinfo()
-            hints.ai_socktype = type
-            hints.ai_flags = AI_ADDRCONFIG
-            var res: UnsafeMutablePointer<addrinfo>?
-            let rc = getaddrinfo(host.debugDescription, String(port.rawValue), &hints, &res)
-            guard rc == 0, let first = res else { return .failure(.dns(rc)) }
-            defer { freeaddrinfo(first) }
-            var out: [(Int32, Data)] = []
-            var p: UnsafeMutablePointer<addrinfo>? = first
-            while let a = p {
-                out.append((a.pointee.ai_family, Data(bytes: a.pointee.ai_addr, count: Int(a.pointee.ai_addrlen))))
-                p = a.pointee.ai_next
-            }
-            return .success(out)
-        case .url(let u):
-            guard let h = u.host else { return .failure(.posix(.EINVAL)) }
-            let port = u.port.map { UInt16($0) } ?? (u.scheme == "https" ? 443 : 80)
-            return addresses(.hostPort(host: .init(h), port: .init(rawValue: port)!), type: type)
-        default:
-            return .failure(.posix(.EAFNOSUPPORT))
-        }
-        #else
-        return .failure(.posix(.EOPNOTSUPP))
-        #endif
-    }
-
-    static func connect(_ e: NWEndpoint, type: Int32) -> Result<Int32, NWError> {
-        #if os(Linux)
-        switch addresses(e, type: type) {
-        case .failure(let err): return .failure(err)
-        case .success(let addrs):
-            var last: NWError = .posix(.ECONNREFUSED)
-            for (family, addr) in addrs {
-                let fd = socket(family, type | Int32(SOCK_CLOEXEC.rawValue), 0)
-                guard fd >= 0 else { last = lastError; continue }
-                let rc = addr.withUnsafeBytes { Glibc.connect(fd, $0.baseAddress!.assumingMemoryBound(to: sockaddr.self), socklen_t(addr.count)) }
-                if rc == 0 { return .success(fd) }
-                last = lastError
-                close(fd)
-            }
-            return .failure(last)
-        }
-        #else
-        return .failure(.posix(.EOPNOTSUPP))
-        #endif
-    }
-}
-
 // MARK: Connection
 
 public final class NWConnection: @unchecked Sendable, CustomDebugStringConvertible {
@@ -318,7 +255,7 @@ public final class NWConnection: @unchecked Sendable, CustomDebugStringConvertib
     private let io: DispatchQueue
     private var queue: DispatchQueue?
     private var fd: Int32 = -1
-    private var source: DispatchSourceRead?
+    private var source: SocketWatch?
     private var buffer = Data()
     private var eof = false
     private var receives: [(min: Int, max: Int, message: Bool, done: (Data?, ContentContext?, Bool, NWError?) -> Void)] = []
@@ -381,24 +318,16 @@ public final class NWConnection: @unchecked Sendable, CustomDebugStringConvertib
                 case .success(let f): lock.lock(); fd = f; lock.unlock()
                 }
             }
-            let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: io)
-            src.setEventHandler { [weak self] in self?.readable() }
-            source = src
-            src.resume()
+            source = Sock.watch(fd, queue: io) { [weak self] in self?.readable() }
             setState(.ready)
         }
     }
 
     private func readable() {
-        var chunk = [UInt8](repeating: 0, count: 65536)
-        #if os(Linux)
-        let n = recv(fd, &chunk, chunk.count, Int32(MSG_DONTWAIT))
-        #else
-        let n = -1
-        #endif
-        if n > 0 { buffer.append(contentsOf: chunk[0..<n]) }
-        else if n == 0 { eof = true; source?.cancel() }
-        else if errno != EAGAIN && errno != EINTR { eof = true; source?.cancel(); failReceives(Sock.lastError); return }
+        guard fd >= 0, !eof else { return }
+        let r = Sock.receive(fd, into: &buffer, datagram: parameters.transport == Int32(NWParameters.dgram))
+        if r == .end { eof = true; source?.cancel() }
+        else if case .failed(let e) = r { eof = true; source?.cancel(); failReceives(e); return }
         serviceReceives()
     }
 
@@ -447,21 +376,8 @@ public final class NWConnection: @unchecked Sendable, CustomDebugStringConvertib
         io.async { [self] in
             var error: NWError?
             if fd < 0 { error = .posix(.ENOTCONN) }
-            #if os(Linux)
-            if error == nil, let content, !content.isEmpty {
-                var sent = 0
-                content.withUnsafeBytes { buf in
-                    while sent < buf.count {
-                        let n = Glibc.send(fd, buf.baseAddress! + sent, buf.count - sent, Int32(MSG_NOSIGNAL))
-                        if n < 0 { if errno == EINTR { continue }; error = Sock.lastError; return }
-                        sent += n
-                    }
-                }
-            }
-            if error == nil, isComplete, contentContext.isFinal, parameters.transport == Int32(NWParameters.stream) { shutdown(fd, Int32(SHUT_WR)) }
-            #else
-            if error == nil { error = .posix(.EOPNOTSUPP) }
-            #endif
+            if error == nil, let content, !content.isEmpty { error = Sock.send(fd, content) }
+            if error == nil, isComplete, contentContext.isFinal, parameters.transport == Int32(NWParameters.stream) { Sock.finishWriting(fd) }
             if case .contentProcessed(let done) = completion { let e = error; queue?.async { done(e) } }
         }
     }
@@ -472,7 +388,7 @@ public final class NWConnection: @unchecked Sendable, CustomDebugStringConvertib
         io.async { [self] in
             source?.cancel()
             source = nil
-            if fd >= 0 { close(fd); fd = -1 }
+            if fd >= 0 { Sock.close(fd); fd = -1 }
             failReceives(.posix(.ECANCELED))
             setState(.cancelled)
         }
@@ -497,7 +413,7 @@ public final class NWListener: @unchecked Sendable, CustomDebugStringConvertible
 
     private let io = DispatchQueue(label: "runway.nwlistener")
     private var fd: Int32 = -1
-    private var source: DispatchSourceRead?
+    private var source: SocketWatch?
     private var queue: DispatchQueue?
     private let local: NWEndpoint
 
@@ -514,32 +430,11 @@ public final class NWListener: @unchecked Sendable, CustomDebugStringConvertible
     }
 
     private func bindNow() throws {
-        #if os(Linux)
         if parameters.tls { throw NWError.tls(-9810) }
-        let addrs: [(Int32, Data)]
-        switch Sock.addresses(local, type: parameters.transport) {
+        switch Sock.listen(local, type: parameters.transport) {
         case .failure(let e): throw e
-        case .success(let a): addrs = a
+        case .success(let (f, p)): fd = f; port = p.flatMap { NWEndpoint.Port(rawValue: $0) }
         }
-        guard let (family, addr) = addrs.first else { throw NWError.posix(.EADDRNOTAVAIL) }
-        if case .unix(let path) = local { unlink(path) }
-        fd = socket(family, parameters.transport | Int32(SOCK_CLOEXEC.rawValue), 0)
-        guard fd >= 0 else { throw Sock.lastError }
-        var one: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
-        let rc = addr.withUnsafeBytes { bind(fd, $0.baseAddress!.assumingMemoryBound(to: sockaddr.self), socklen_t(addr.count)) }
-        guard rc == 0 else { let e = Sock.lastError; close(fd); throw e }
-        if parameters.transport == Int32(NWParameters.stream) { guard listen(fd, 128) == 0 else { let e = Sock.lastError; close(fd); throw e } }
-        if family == AF_INET || family == AF_INET6 {
-            var ss = sockaddr_storage()
-            var len = socklen_t(MemoryLayout<sockaddr_storage>.size)
-            withUnsafeMutablePointer(to: &ss) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { _ = getsockname(fd, $0, &len) } }
-            let p = withUnsafeBytes(of: &ss) { raw -> UInt16 in raw.load(fromByteOffset: 2, as: UInt16.self).bigEndian }
-            port = NWEndpoint.Port(rawValue: p)
-        }
-        #else
-        throw NWError.posix(.EOPNOTSUPP)
-        #endif
     }
 
     private func setState(_ s: State) {
@@ -550,18 +445,11 @@ public final class NWListener: @unchecked Sendable, CustomDebugStringConvertible
     public func start(queue: DispatchQueue) {
         self.queue = queue
         io.async { [self] in
-            #if os(Linux)
-            let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: io)
-            src.setEventHandler { [weak self] in
-                guard let self else { return }
-                let c = accept(self.fd, nil, nil)
-                guard c >= 0 else { return }
+            source = Sock.watch(fd, queue: io) { [weak self] in
+                guard let self, self.fd >= 0, let c = Sock.accept(self.fd) else { return }
                 let conn = NWConnection(accepted: c, endpoint: self.local, parameters: self.parameters)
-                if let h = self.newConnectionHandler { queue.async { h(conn) } } else { close(c) }
+                if let h = self.newConnectionHandler { queue.async { h(conn) } } else { Sock.close(c) }
             }
-            source = src
-            src.resume()
-            #endif
             setState(.ready)
         }
     }
@@ -570,8 +458,8 @@ public final class NWListener: @unchecked Sendable, CustomDebugStringConvertible
         io.async { [self] in
             source?.cancel()
             source = nil
-            if fd >= 0 { close(fd); fd = -1 }
-            if case .unix(let path) = local { unlink(path) }
+            if fd >= 0 { Sock.close(fd); fd = -1 }
+            if case .unix(let path) = local { Sock.unlink(path) }
             setState(.cancelled)
         }
     }

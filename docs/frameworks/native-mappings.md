@@ -11,7 +11,9 @@ What each Apple API is backed by on each platform. "(to do)" marks gaps.
 | `NSSound(named:)` | freedesktop sound theme | system sounds |
 | `NSOpenPanel` / `NSSavePanel` / `NSAlert` | GtkFileDialog / GtkAlertDialog | common item dialogs / TaskDialog |
 | `SMAppService.mainApp` | XDG autostart entry | HKCU `…\Run` |
-| ImageIO | GdkPixbuf loaders (+ EXIF orientation) | WIC (to do) |
+| ImageIO | GdkPixbuf loaders (+ EXIF orientation) | WIC, with the codecs the system has (+ EXIF orientation) |
+| `NWConnection`, `NWListener` (TCP, UDP, Unix sockets) | BSD sockets | Winsock |
+| POSIX through `Darwin` (`stat`, sockets, `kill`…) | glibc | Runway's Darwin-shaped calls over Win32; no pseudo-terminals (`openpty` fails with `ENOSYS`) |
 | UniformTypeIdentifiers | Apple's type tree + shared-mime-info | Apple's type tree |
 | NaturalLanguage | Swift tokenizers, language detection; word vectors from `.vec` files | same |
 | Keychain (`SecItem…`) | per-user 0600 store | per-user store |

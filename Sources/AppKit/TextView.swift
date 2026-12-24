@@ -867,7 +867,13 @@ open class NSLayoutManager: NSObject {
 }
 
 open class NSTextContainer: NSObject {
-    open var size: CGSize { didSet { if size != oldValue { layoutManager?.dropFreeLayout() } } }
+    open var size: CGSize {
+        didSet {
+            guard size != oldValue else { return }
+            layoutManager?.dropFreeLayout()
+            if size.width != oldValue.width { onMainThread { textView?.containerWidthChanged() } }
+        }
+    }
     open var containerSize: CGSize { get { size } set { size = newValue } }
     open var widthTracksTextView = true
     open var heightTracksTextView = false
@@ -1412,6 +1418,11 @@ open class NSTextView: NSText {
         return run
     }
 
+    /// A container of a width of its own wraps the text there.
+    func containerWidthChanged() {
+        if configured, textContainer?.widthTracksTextView == false { configure() }
+    }
+
     private func configure() {
         guard hasRichBackend, let ak = Runway.appKit else { return }
         var c = TextViewConfig()
@@ -1422,7 +1433,7 @@ open class NSTextView: NSText {
         let o = textContainerOrigin
         // The text sits at the container's origin; below it the inset's room
         // (an override may move the origin within the insets).
-        let containerWidth = textContainer.map { $0.widthTracksTextView ? bounds.width - 2 * textContainerInset.width : $0.size.width } ?? bounds.width
+        let containerWidth = textContainer.map { $0.widthTracksTextView || $0.size.width <= 0 ? bounds.width - 2 * textContainerInset.width : $0.size.width } ?? bounds.width
         let trailing = max(0, bounds.width - o.x - containerWidth)
         c.insets = EdgeInsetsValue(top: max(0, o.y), leading: o.x + padding,
                                    bottom: max(0, 2 * textContainerInset.height - o.y), trailing: (bounds.width > 0 ? trailing : textContainerInset.width) + padding)

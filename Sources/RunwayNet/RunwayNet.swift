@@ -144,11 +144,11 @@ struct SockaddrNL {
 public final class NetMonitor: @unchecked Sendable {
     public static let shared = NetMonitor()
     private let lock = NSLock()
-    private var observers: [UUID: () -> Void] = [:]
+    private var observers: [Foundation.UUID: () -> Void] = [:]
     private var started = false
 
-    public func observe(_ f: @escaping () -> Void) -> UUID {
-        let id = UUID()
+    public func observe(_ f: @escaping () -> Void) -> Foundation.UUID {
+        let id = Foundation.UUID()
         lock.lock()
         observers[id] = f
         let start = !started
@@ -158,7 +158,7 @@ public final class NetMonitor: @unchecked Sendable {
         return id
     }
 
-    public func remove(_ id: UUID) { lock.lock(); observers[id] = nil; lock.unlock() }
+    public func remove(_ id: Foundation.UUID) { lock.lock(); observers[id] = nil; lock.unlock() }
 
     private func notify() {
         lock.lock(); let obs = Array(observers.values); lock.unlock()

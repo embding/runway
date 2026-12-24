@@ -374,8 +374,8 @@ enum Drag {
     /// Which scroll bar of `w` (at window frame `f`) is under `p`.
     func scrollbarHit(_ w: DrawnWidget, _ f: CGRect, _ p: CGPoint) -> Bool? {
         let m = w.maxScroll
-        if m.y > 0.5, p.x >= f.maxX - 12, p.x <= f.maxX { return true }
-        if m.x > 0.5, p.y >= f.maxY - 12, p.y <= f.maxY { return false }
+        if m.y > 0.5, w.scrollers.vertical, p.x >= f.maxX - 12, p.x <= f.maxX { return true }
+        if m.x > 0.5, w.scrollers.horizontal, p.y >= f.maxY - 12, p.y <= f.maxY { return false }
         return nil
     }
 
@@ -383,7 +383,7 @@ enum Drag {
     func thumb(_ w: DrawnWidget, vertical: Bool) -> (CGFloat, CGFloat, CGFloat) {
         let view = vertical ? w.frame.height : w.frame.width
         let content = vertical ? w.contentSize.height : w.contentSize.width
-        let both = w.maxScroll.x > 0.5 && w.maxScroll.y > 0.5
+        let both = w.maxScroll.x > 0.5 && w.maxScroll.y > 0.5 && w.scrollers == (true, true)
         let track = max(0, view - 4 - (both ? 10 : 0))
         let length = max(24, track * view / max(content, 1))
         let range = max(0, content - view)
@@ -598,6 +598,7 @@ enum Drag {
     func scroll(_ s: DrawnWidget, to p: CGPoint) {
         let m = s.maxScroll
         let clamped = CGPoint(x: max(0, min(m.x, p.x)).rounded(), y: max(0, min(m.y, p.y)).rounded())
+        s.pendingScroll = nil
         guard clamped != s.scrollOffset else { return }
         s.scrollOffset = clamped
         invalidate()

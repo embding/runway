@@ -94,6 +94,10 @@ let package = Package(
         .target(name: "ImageIO", dependencies: [
             "CoreGraphics", "RunwayFoundation", "UniformTypeIdentifiers",
             .target(name: "CGdkPixbuf", condition: linux),
+            .target(name: "CRunwayWIC", condition: .when(platforms: [.windows])),
+        ]),
+        .target(name: "CRunwayWIC", linkerSettings: [
+            .linkedLibrary("ole32", .when(platforms: [.windows])), .linkedLibrary("windowscodecs", .when(platforms: [.windows])),
         ]),
         .target(name: "UniformTypeIdentifiers"),
         .target(name: "NaturalLanguage"),
@@ -103,7 +107,7 @@ let package = Package(
         .target(name: "CryptoKit", dependencies: ["CRunwayCrypto"]),
         // Umbrella and platform modules with Apple's names.
         .target(name: "Cocoa", dependencies: ["AppKit"]),
-        .target(name: "Darwin"),
+        .target(name: "Darwin", dependencies: ["RunwayFoundation"]),
 
         // The build tool.
         .executableTarget(name: "runway"),
@@ -255,7 +259,7 @@ let systemFrameworks: [(name: String, dependencies: [Target.Dependency])] = [
     ("Carbon", ["CoreServices", "ApplicationServices", "RunwayX11"]),
     ("IOKit", ["RunwayCF", "RunwayDBus"]),
     ("SystemConfiguration", ["RunwayCF", "RunwayNet"]),
-    ("Network", ["RunwayNet"]),
+    ("Network", ["RunwayNet", "RunwayFoundation"]),
     ("LocalAuthentication", []),
     ("CoreLocation", []),
     ("StoreKit", []),
@@ -318,7 +322,7 @@ package.targets.first { $0.name == "SwiftUI" }?.dependencies.append("Combine")
 package.targets.first { $0.name == "AppKit" }?.dependencies.append("ApplicationServices")
 // `import Cocoa`/`import AppKit` bring these along on a Mac (through AppKit's and Core Graphics' own imports).
 package.targets.first { $0.name == "AppKit" }?.dependencies += ["IOKit", "Security", "CoreServices", "CoreImage"]
-package.targets.first { $0.name == "RunwayFoundation" }?.dependencies.append(.target(name: "RunwayDistributedNotifications", condition: linux))
+package.targets.first { $0.name == "RunwayFoundation" }?.dependencies.append("RunwayDistributedNotifications")
 
 // MARK: - AppKit's standard controls: demo and tests
 // The controls themselves live in the AppKit target (Button.swift,

@@ -473,12 +473,12 @@ enum MacTheme {
           background-image: \(chevronDown(p.secondary)); background-size: 10px 10px; background-repeat: no-repeat;
           background-position: center; -gtk-icon-source: none;
         }
+        menubutton > button.image-button { padding: 0 6px; }
+        menubutton > button.flat { padding: 0 4px; }
         /* A borderless menu's own label: the label is all there is to see. */
         menubutton.rw-bare > button, menubutton.rw-bare > button:hover, menubutton.rw-bare > button:active, menubutton.rw-bare > button:checked {
           all: unset; }
         menubutton.rw-bare > button:focus-visible { outline: 2px solid \(p.accentRing); border-radius: 6px; }
-        menubutton > button.image-button { padding: 0 6px; }
-        menubutton > button.flat { padding: 0 4px; }
 
         /* ---- Steppers ---- */
         box.rw-stepper {

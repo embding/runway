@@ -540,6 +540,12 @@ final class Rewriter: SyntaxVisitor {
 
     override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
         let labels: [String?] = node.arguments.map { $0.label?.text }
+        // stat()  →  RunwayFoundation.stat(): Darwin's file status, where the
+        // C library (Windows') has one of its own with other fields.
+        if let callee = node.calledExpression.as(DeclReferenceExprSyntax.self), callee.baseName.text == "stat",
+           node.arguments.isEmpty, node.trailingClosure == nil {
+            replace(callee, "RunwayFoundation.stat", runtime: false)
+        }
         // x?.optionalRequirement?(args)  →  RunwayObjC.ifResponds(x, Selector("…"))?.optionalRequirement(args)
         if let chain = node.calledExpression.as(OptionalChainingExprSyntax.self),
            let member = chain.expression.as(MemberAccessExprSyntax.self), let base = member.base,

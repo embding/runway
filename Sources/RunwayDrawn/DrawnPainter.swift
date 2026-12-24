@@ -731,10 +731,14 @@ import CRunwayDrawn
                 if setPaint(paint, shape.bounds) {
                     drawShape(w, i, shape, fill: true, width: 0)
                     if case let .color(c) = paint, c.a > 0 {
-                        switch shape {
-                        case .rect, .roundedRect: fills.append((shape.bounds.offsetBy(dx: f.minX, dy: f.minY), c.multiplyingAlpha(w.props.opacity)))
-                        default: break
+                        // An outline counts as its bounds where it's box-like
+                        // (a rectangle with corners of its own).
+                        let box: Bool = switch shape {
+                        case .rect, .roundedRect: true
+                        case .path: Self.isBoxLike(shape)
+                        default: false
                         }
+                        if box { fills.append((shape.bounds.offsetBy(dx: f.minX, dy: f.minY), c.multiplyingAlpha(w.props.opacity))) }
                     }
                 }
             case let .stroke(shape, paint, style):
@@ -763,6 +767,30 @@ import CRunwayDrawn
                 DisplayListPlayer.replay(list, n, origin: f.origin, alpha: alpha)
             }
         }
+    }
+
+    /// Whether a path has straight runs along all four sides of its bounds.
+    static func isBoxLike(_ shape: ShapePath) -> Bool {
+        guard case let .path(elements) = shape, elements.count <= 32 else { return false }
+        let b = shape.bounds
+        var last = CGPoint.zero, start = CGPoint.zero
+        var sides = [false, false, false, false]
+        func line(to p: CGPoint) {
+            if abs(p.y - last.y) < 0.01, abs(p.x - last.x) > b.width / 3 {
+                if abs(p.y - b.minY) < 0.01 { sides[0] = true } else if abs(p.y - b.maxY) < 0.01 { sides[1] = true }
+            } else if abs(p.x - last.x) < 0.01, abs(p.y - last.y) > b.height / 3 {
+                if abs(p.x - b.minX) < 0.01 { sides[2] = true } else if abs(p.x - b.maxX) < 0.01 { sides[3] = true }
+            }
+        }
+        for e in elements {
+            switch e {
+            case let .move(p): start = p; last = p
+            case let .line(p): line(to: p); last = p
+            case let .quad(p, _), let .curve(p, _, _): last = p
+            case .close: line(to: start); last = start
+            }
+        }
+        return !sides.contains(false)
     }
 
     /// Sets the current paint; false if there is nothing to draw.
@@ -811,13 +839,13 @@ import CRunwayDrawn
         rw_draw_set_alpha(n, Float(alpha))
         let m = w.maxScroll
         let local = CGPoint(x: window.mouse.x - f.minX, y: window.mouse.y - f.minY)
-        if m.y > 0.5 {
+        if m.y > 0.5, w.scrollers.vertical {
             let (pos, length, _) = window.thumb(w, vertical: true)
             let hot = dragging || local.x >= f.width - 12
             let width: CGFloat = hot ? 9 : 7
             fill(CGRect(x: f.width - width - 2, y: pos, width: width, height: length), width / 2, hot ? theme.scrollThumbHot : theme.scrollThumb)
         }
-        if m.x > 0.5 {
+        if m.x > 0.5, w.scrollers.horizontal {
             let (pos, length, _) = window.thumb(w, vertical: false)
             let hot = dragging || local.y >= f.height - 12
             let height: CGFloat = hot ? 9 : 7
