@@ -89,6 +89,9 @@ int rwSend(int type, void *ctx) {
 // MARK: Theme
 
 extern "C" int rw_dark_mode(void) {
+    wchar_t forced[8];
+    DWORD n = GetEnvironmentVariableW(L"RUNWAY_COLOR_SCHEME", forced, 8);
+    if (n > 0 && n < 8) return _wcsicmp(forced, L"dark") == 0 ? 1 : 0;
     DWORD value = 1, size = sizeof(value);
     LSTATUS s = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                              L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size);

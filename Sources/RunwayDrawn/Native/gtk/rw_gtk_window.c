@@ -115,6 +115,8 @@ void rw_wake_after(int ms) {
 }
 
 int rw_dark_mode(void) {
+    const char *forced = g_getenv("RUNWAY_COLOR_SCHEME");
+    if (forced && *forced) return g_ascii_strcasecmp(forced, "dark") == 0;
     GtkSettings *s = gtk_settings_get_default();
     if (!s) return 0;
     gboolean prefer = FALSE;
