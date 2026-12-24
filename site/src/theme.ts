@@ -55,7 +55,7 @@ export function resolveTheme(preference: ThemePreference, systemPrefersDark: boo
 export function applyTheme(document: Document, theme: Theme): void {
   const root = document.documentElement;
   root.dataset.theme = theme;
-  const canvas = document.defaultView?.getComputedStyle(root).getPropertyValue('--color-bg-subtle').trim();
+  const canvas = document.defaultView?.getComputedStyle(root).getPropertyValue('--bg').trim();
   if (!canvas) return;
   for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
     meta.content = canvas;
