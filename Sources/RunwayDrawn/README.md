@@ -70,9 +70,21 @@ The backend is cross-compiled with the Swift 6.4 Windows SDK (SwiftPM's
 native build system, Microsoft's SDK and CRT via xwin) and run under Wine 9:
 the Runway Gallery and Merge, including its inbox, diffs, inline comments
 (RichEdit composer with drawn placeholders), popovers, the native menu bar,
-settings, the agent panel and its model picker. On Linux the GTK binding runs
+settings, the agent panel and its model picker; Fax's chats, media viewer,
+search overlays, context menus and settings; Air's tray menu, agents window,
+composer with its suggestions, and settings. Wine isn't Windows: it draws no
+colour emoji and ignores rounded clips, and nothing here has been checked on
+a real Windows desktop yet. On Linux the GTK binding runs
 the same apps under Xvfb. `RUNWAY_DEBUG_INPUT=1` logs how presses are routed;
 Ctrl+Shift+F12 dumps a window's widget tree to stderr.
+
+## Text controls under other views
+
+Text fields and text views are native controls (EDIT, RichEdit; GtkText on
+Linux) above the surface everything else is drawn on. The painter keeps track
+of what it draws over each: one under an overlay, or in a view that's fading
+or moving, is hidden and its text drawn in its place, and one with a label
+over part of it gives way there.
 
 ## Accessibility
 

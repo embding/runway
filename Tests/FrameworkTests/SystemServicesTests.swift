@@ -4,8 +4,17 @@ import IOKit
 import SystemConfiguration
 import Network
 import RunwayDistributedNotifications
+import RunwayFoundation
 
 final class SystemServicesTests: XCTestCase {
+    /// A Mac's user always has a Library: apps take the first unchecked.
+    func testUserDirectoriesAreNeverEmpty() {
+        for d in [FileManager.SearchPathDirectory.libraryDirectory, .applicationDirectory, .applicationSupportDirectory, .cachesDirectory] {
+            XCTAssertFalse(FileManager.default.darwinURLs(for: d, in: .userDomainMask).isEmpty)
+        }
+        XCTAssertEqual(FileManager.default.darwinURLs(for: .libraryDirectory, in: .userDomainMask).first?.lastPathComponent, "Library")
+    }
+
     func testPlatformUUIDAndEmptyMatches() {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
         XCTAssertNotEqual(service, 0)

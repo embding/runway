@@ -204,7 +204,7 @@ extern "C" void rw_popup_place(rw_window *w, double x, double y, double width, d
     LONG cw = (LONG)lround(width * s), ch = (LONG)lround(height * s);
     MONITORINFO mi = {};
     mi.cbSize = sizeof(mi);
-    GetMonitorInfoW(MonitorFromWindow(w->parent->hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+    GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mi);
     RECT a = mi.rcWork;
     if (p.x + cw > a.right) p.x = a.right - cw;
     if (p.y + ch > a.bottom) p.y = a.bottom - ch;
@@ -214,6 +214,15 @@ extern "C" void rw_popup_place(rw_window *w, double x, double y, double width, d
     // Kept, so showing it puts it back if a window manager moved it on mapping.
     w->popupRect = RECT{p.x, p.y, p.x + cw, p.y + ch};
     w->placed = true;
+}
+
+extern "C" void rw_window_pointer(rw_window *w, double *x, double *y) {
+    *x = 0; *y = 0;
+    POINT p;
+    if (!w || !w->hwnd || !GetCursorPos(&p)) return;
+    ScreenToClient(w->hwnd, &p);
+    *x = p.x / w->scale();
+    *y = p.y / w->scale();
 }
 
 extern "C" void rw_window_offset_in(rw_window *w, rw_window *other, double *x, double *y) {
@@ -850,6 +859,7 @@ extern "C" void rw_rich_set_frame(rw_rich *r, double x, double y, double width, 
         return;
     }
     bool resized = (f.right - f.left) != (r->frame.right - r->frame.left) || (f.bottom - f.top) != (r->frame.bottom - r->frame.top);
+    bool placed = resized || !r->visible;
     if (!EqualRect(&f, &r->frame) || !r->visible) {
         SetWindowPos(r->hwnd, HWND_TOP, f.left, f.top, f.right - f.left, f.bottom - f.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         r->frame = f;
@@ -860,6 +870,8 @@ extern "C" void rw_rich_set_frame(rw_rich *r, double x, double y, double width, 
         POINT origin = {0, 0};
         SendMessageW(r->hwnd, EM_SETSCROLLPOS, 0, (LPARAM)&origin);
     }
+    // What's drawn under and over the text is laid out for the size.
+    if (placed && r->layers) InvalidateRect(r->hwnd, nullptr, FALSE);
     bool clipped = !EqualRect(&vis, &f);
     if (clipped) {
         HRGN rgn = CreateRectRgn(vis.left - f.left, vis.top - f.top, vis.right - f.left, vis.bottom - f.top);

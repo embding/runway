@@ -183,7 +183,8 @@ extension View {
     public func mask<M: View>(_ mask: M) -> some View { self }
 
     public func hidden() -> some View { environment { $0._opacity = 0; $0.isEnabled = false } }
-    public func zIndex(_ value: Double) -> some View { self }
+    /// Drawn over the siblings in its stack that have a lower one.
+    public func zIndex(_ value: Double) -> some View { eachNode("z") { n, _ in ZIndexNode(n, value) } }
     public func ignoresSafeArea(_ regions: SafeAreaRegions = .all, edges: Edge.Set = .all) -> some View { self }
     public func edgesIgnoringSafeArea(_ edges: Edge.Set) -> some View { self }
     public func safeAreaInset<V: View>(edge: VerticalEdge, alignment: HorizontalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> V) -> some View {

@@ -161,6 +161,9 @@ public struct ScreenSpec: Hashable, Sendable {
     /// Shows a context menu at `point` (content coordinates) and returns
     /// once it closes.
     func popUpMenu(_ menu: [MenuNode], in window: NativeWindow, at point: CGPoint, callbacks: MenuCallbacks)
+    /// Shows `menu` at the pointer, for an app with no window to show it in
+    /// (a tray icon's); false: it can't.
+    func popUpMenuAtPointer(_ menu: [MenuNode], callbacks: MenuCallbacks) -> Bool
     func screens() -> [ScreenSpec]
     /// The size text takes when drawn (`CGDisplayOp.text`).
     func measureText(_ layout: CGTextLayout) -> CGSize
@@ -238,4 +241,8 @@ extension HeadlessBackend: ViewSystemBackend {
         if let scheme { colorScheme = scheme }
     }
     public func activate(_ window: NativeWindow) { viewSystem.activationHandlers[ObjectIdentifier(window)]?(true) }
+}
+
+extension ViewSystemBackend {
+    public func popUpMenuAtPointer(_ menu: [MenuNode], callbacks: MenuCallbacks) -> Bool { false }
 }

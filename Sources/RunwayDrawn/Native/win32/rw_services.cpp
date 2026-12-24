@@ -236,8 +236,17 @@ extern "C" void rw_edit_set_frame(rw_edit *e, double x, double y, double width, 
     }
     if (!EqualRect(&r, &e->frame) || !e->visible) {
         SetWindowPos(e->hwnd, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        bool resized = r.right - r.left != e->frame.right - e->frame.left;
         e->frame = r;
         e->visible = true;
+        if (resized && !e->multiline && GetFocus() != e->hwnd) {
+            // Text set while the field was narrow left it scrolled along.
+            DWORD a = 0, b = 0;
+            SendMessageW(e->hwnd, EM_GETSEL, (WPARAM)&a, (LPARAM)&b);
+            SendMessageW(e->hwnd, EM_SETSEL, 0, 0);
+            SendMessageW(e->hwnd, EM_SCROLLCARET, 0, 0);
+            SendMessageW(e->hwnd, EM_SETSEL, a, b);
+        }
     }
     bool clipped = !EqualRect(&visibleRect, &r);
     if (clipped) {

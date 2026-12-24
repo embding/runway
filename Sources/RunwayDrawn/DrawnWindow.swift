@@ -492,7 +492,7 @@ enum Drag {
             rw_window_capture(n, 1)
             setSlider(w, p)
         case .textField, .textEditor:
-            if let r = w.rich { rw_rich_focus(r.pointer) } else if let e = w.edit { rw_edit_focus(e.pointer, 0) }
+            w.focusTextControl()
         case .dropdown:
             showOptions(w, f, n)
         case .menuButton:
@@ -658,6 +658,7 @@ enum Drag {
             focusNextField(backward: press.shift)
             return true
         }
+        if name == "escape", popover?.transient == true { closePopoverWindow(); return true }
         if name == "escape", focusedField != nil, let n = native {
             rw_window_focus(n)
             return true
@@ -676,6 +677,8 @@ enum Drag {
             if let t = w.props.text { out += " \"" + t.runs.map(\.string).joined().prefix(30) + "\"" }
             if !w.props.title.isEmpty { out += " title=\(w.props.title)" }
             if w.pointerHandler != nil { out += " pointer" }
+            if w.standsIn { out += " covered" }
+            if w.isRich { out += " layers=\(w.richLayers.below?.ops.count ?? 0),\(w.richLayers.above?.ops.count ?? 0)" }
             if w.passesThrough { out += " through" }
             if let t = w.props.tooltip { out += " tip=\(t)" }
             out += "\n"

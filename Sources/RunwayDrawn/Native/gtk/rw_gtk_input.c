@@ -65,6 +65,14 @@ GtkWidget *rwg_clipper_new(rw_window *w) {
     return c;
 }
 
+/// Keeps a control's struct for as long as its widget: GTK still reports
+/// (focus leaving, say) from a widget of a window that's closing after the
+/// control was destroyed. The struct holds the widget; destroying it lets go.
+static void outlives(GtkWidget *widget, gpointer control) {
+    g_object_set_data_full(G_OBJECT(widget), "rw-control", control, g_free);
+    g_object_ref(widget);
+}
+
 static void clip_set_child(GtkWidget *clipper, GtkWidget *child) {
     RwClip *c = (RwClip *)clipper;
     c->child = child;
@@ -248,9 +256,13 @@ static void edit_activate(GtkText *t, gpointer data) {
 static void edit_focus_in(GtkEventControllerFocus *f, gpointer data) { (void)f; rw_edit *e = data; if (e->ctx) rwg_send(RW_EV_EDIT_FOCUS, e->ctx); }
 static void edit_focus_out(GtkEventControllerFocus *f, gpointer data) { (void)f; rw_edit *e = data; if (e->ctx) rwg_send(RW_EV_EDIT_BLUR, e->ctx); }
 
+/// The field was asked about this key already (by the window, below).
+static gboolean edit_asked = FALSE;
+
 static gboolean edit_key(GtkEventControllerKey *k, guint keyval, guint keycode, GdkModifierType state, gpointer data) {
     (void)k; (void)keycode;
     rw_edit *e = data;
+    if (edit_asked) { edit_asked = FALSE; return FALSE; }
     if (!e->ctx) return FALSE;
     rw_event ev;
     memset(&ev, 0, sizeof ev);
@@ -259,6 +271,17 @@ static gboolean edit_key(GtkEventControllerKey *k, guint keyval, guint keycode, 
     ev.key = rwg_vk(keyval);
     ev.mods = rwg_mods(state);
     return ev.key && rwg_send_event(&ev);
+}
+
+/// Asks the focused field about a key before the window has it, as an EDIT's
+/// own window procedure does.
+gboolean rwg_edit_takes_key(GtkWidget *focus, guint keyval, guint keycode, GdkModifierType state) {
+    edit_asked = FALSE;
+    rw_edit *e = focus ? g_object_get_data(G_OBJECT(focus), "rw-edit") : NULL;
+    if (!e) return FALSE;
+    if (edit_key(NULL, keyval, keycode, state, e)) return TRUE;
+    edit_asked = TRUE;
+    return FALSE;
 }
 
 rw_edit *rw_edit_create(rw_window *w, int multiline, void *ctx) {
@@ -278,6 +301,7 @@ rw_edit *rw_edit_create(rw_window *w, int multiline, void *ctx) {
         g_signal_connect(e->widget, "activate", G_CALLBACK(edit_activate), e);
     }
     gtk_widget_add_css_class(e->widget, "rw-edit");
+    g_object_set_data(G_OBJECT(e->widget), "rw-edit", e);
     GtkEventController *focus = gtk_event_controller_focus_new();
     g_signal_connect(focus, "enter", G_CALLBACK(edit_focus_in), e);
     g_signal_connect(focus, "leave", G_CALLBACK(edit_focus_out), e);
@@ -289,12 +313,14 @@ rw_edit *rw_edit_create(rw_window *w, int multiline, void *ctx) {
     watch_presses(w, e->widget);
     e->clipper = rwg_clipper_new(w);
     clip_set_child(e->clipper, e->widget);
+    outlives(e->widget, e);
     return e;
 }
 
 void rw_edit_destroy(rw_edit *e) {
     if (!e) return;
     e->ctx = NULL;
+    g_object_set_data(G_OBJECT(e->widget), "rw-edit", NULL);
     if (e->clipper && e->window && e->window->overlay && !e->window->destroyed) {
         GtkWidget *f = gtk_root_get_focus(GTK_ROOT(gtk_widget_get_root(e->window->area)));
         if (f && (f == e->widget || gtk_widget_is_ancestor(f, e->clipper))) gtk_widget_grab_focus(e->window->area);
@@ -306,7 +332,7 @@ void rw_edit_destroy(rw_edit *e) {
     }
     g_free(e->klass);
     g_free(e->style);
-    g_free(e);
+    g_object_unref(e->widget);   // takes `e` with it, now or when GTK lets go
 }
 
 void rw_edit_set_frame(rw_edit *e, double x, double y, double width, double height, double cx, double cy, double cw, double ch, int visible) {
@@ -354,7 +380,7 @@ void rw_edit_set_style(rw_edit *e, float size, int weight, rw_color text, rw_col
         g_free(e->style);
         e->style = body;
         // The widget, and a text view's text area.
-        own_css(e->widget, &e->css, &e->klass, ".%s, .%s > text { %s } /* %s */", body);
+        own_css(e->widget, &e->css, &e->klass, ".%s, .%s > text { %s } .rw-edit > placeholder { color: inherit; opacity: 0.3; } /* %s */", body);
     } else {
         g_free(body);
     }
@@ -572,12 +598,16 @@ rw_rich *rw_rich_create(rw_window *w, void *ctx) {
     }
     r->clipper = rwg_clipper_new(w);
     clip_set_child(r->clipper, r->view);
+    outlives(r->view, r);
     return r;
 }
 
 void rw_rich_destroy(rw_rich *r) {
     if (!r) return;
     r->ctx = NULL;
+    RunwayTextViewCallbacks none;
+    memset(&none, 0, sizeof none);
+    runway_text_view_set_callbacks(r->view, &none);
     if (r->clipper && r->window && r->window->overlay && !r->window->destroyed) {
         GtkWidget *f = gtk_root_get_focus(GTK_ROOT(gtk_widget_get_root(r->window->area)));
         if (f && (f == r->view || gtk_widget_is_ancestor(f, r->clipper))) gtk_widget_grab_focus(r->window->area);
@@ -590,7 +620,7 @@ void rw_rich_destroy(rw_rich *r) {
     g_hash_table_destroy(r->tags);
     g_free(r->klass);
     g_free(r->surface);
-    g_free(r);
+    g_object_unref(r->view);     // takes `r` with it, now or when GTK lets go
 }
 
 void rw_rich_set_frame(rw_rich *r, double x, double y, double width, double height, double cx, double cy, double cw, double ch, int visible) {

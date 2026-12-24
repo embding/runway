@@ -146,19 +146,26 @@ open class NSMenu: NSObject {
     /// once it closes; true when an item was chosen.
     @discardableResult
     open func popUp(positioning item: NSMenuItem?, at location: NSPoint, in view: NSView?) -> Bool {
-        let window = view?.window ?? NSApp.keyWindow
-        guard let window, let native = window.nativeWindow, let vs = Runway.backend as? ViewSystemBackend else { return false }
-        let inWindow = view?.convert(location, to: nil) ?? location
-        // Window coordinates are y-up over the whole canvas (under a full-size
-        // content view's title bar too), as events' locations are.
-        let point = CGPoint(x: inWindow.x, y: window.canvasSize.height - inWindow.y)
+        guard let vs = Runway.backend as? ViewSystemBackend else { return false }
+        let window = view == nil ? NSApp.keyWindow : view?.window
         delegate?.menuWillOpen(self)
         let model = MenuModel(self, includeSelf: false)
         var chosen = false
-        vs.popUpMenu(model.nodes, in: native, at: point, callbacks: MenuCallbacks(activate: { id in
+        let callbacks = MenuCallbacks(activate: { id in
             chosen = true
             model.items[id]?.perform()
-        }, validate: { model.validate() }))
+        }, validate: { model.validate() })
+        if let window, let native = window.nativeWindow {
+            let inWindow = view?.convert(location, to: nil) ?? window.convertPoint(fromScreen: location)
+            // Window coordinates are y-up over the whole canvas (under a full-size
+            // content view's title bar too), as events' locations are.
+            let point = CGPoint(x: inWindow.x, y: window.canvasSize.height - inWindow.y)
+            vs.popUpMenu(model.nodes, in: native, at: point, callbacks: callbacks)
+        } else if !vs.popUpMenuAtPointer(model.nodes, callbacks: callbacks) {
+            // A tray icon's button, or an app with no window open.
+            delegate?.menuDidClose(self)
+            return false
+        }
         // The menu took the button's release.
         NSEvent.pressedMouseButtons = 0
         delegate?.menuDidClose(self)

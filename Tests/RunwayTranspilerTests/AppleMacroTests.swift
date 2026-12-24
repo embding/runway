@@ -44,6 +44,18 @@ final class AppleMacroTests: XCTestCase {
         assertContains(out, "var st = RunwayFoundation.stat()", "RunwayFoundation.lstat(path, &st)", ", stat(path, &st)")
     }
 
+    /// The directories only a Mac has come from Runway's lookup.
+    func testDirectoryLookupIsRunways() {
+        let out = t("""
+        import Foundation
+        let a = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        let b = NSSearchPathForDirectoriesInDomains(.libraryDirectory, .userDomainMask, true)
+        let c = store.urls(for: item, in: folder)
+        """)
+        assertContains(out, "FileManager.default.darwinURLs(for: .libraryDirectory, in: .userDomainMask)[0]",
+                       "RunwayFoundation.NSSearchPathForDirectoriesInDomains(.libraryDirectory", "store.urls(for: item, in: folder)")
+    }
+
     func testPreviewMacroIsBlankedKeepingLines() {
         let out = t("""
         import SwiftUI
