@@ -147,6 +147,24 @@ public struct TextCharacterLayout: Hashable, Sendable {
 
 /// A status-bar (system tray) item's look and menu.
 public struct StatusItemSpec {
+    /// The item's own artwork, square.
+    public struct Icon: Equatable {
+        public var size: Int
+        /// Straight (not premultiplied) RGBA.
+        public var rgba: [UInt8]
+        /// Only its shape counts: drawn in the panel's text colour.
+        public var isTemplate: Bool
+        public init(size: Int, rgba: [UInt8], isTemplate: Bool) { self.size = size; self.rgba = rgba; self.isTemplate = isTemplate }
+        /// The pixels to show on a dark or light panel.
+        public func pixels(onDark dark: Bool) -> [UInt8] {
+            guard isTemplate else { return rgba }
+            var out = rgba
+            let ink: UInt8 = dark ? 255 : 32
+            for i in stride(from: 0, to: out.count, by: 4) { out[i] = ink; out[i + 1] = ink; out[i + 2] = ink }
+            return out
+        }
+    }
+    public var icon: Icon?
     public var title: String
     public var symbol: String?
     public var tooltip: String?
@@ -257,6 +275,10 @@ public struct StatusItemSpec {
     /// (y down from its top) while they're over the content; nil while they
     /// have a titlebar row of their own.
     func windowButtonFrames(_ window: NativeWindow) -> [CGRect]?
+    /// The app draws the window's close, minimise and zoom buttons itself
+    /// (it moved AppKit's into a view of its own): the titlebar goes without.
+    /// False when the buttons are the system's, and stay.
+    func setWindowButtonsHidden(_ window: NativeWindow, _ hidden: Bool) -> Bool
     /// Lets clicks on a container's empty parts through to what's under
     /// it (its subviews still take theirs): a toolbar floating over
     /// full-size content.
@@ -334,5 +356,6 @@ extension AppKitBackend {
     public func setContentUnderToolbarBand(_ window: NativeWindow, _ under: Bool) {}
     public func setPopoverKeyHandler(_ popover: AnyObject, _ handler: @escaping @MainActor (KeyPress) -> Bool) {}
     public func windowButtonFrames(_ window: NativeWindow) -> [CGRect]? { nil }
+    public func setWindowButtonsHidden(_ window: NativeWindow, _ hidden: Bool) -> Bool { false }
     public func labelAreaInsets(_ widget: NativeWidget) -> EdgeInsetsValue { contentInsets(widget) }
 }

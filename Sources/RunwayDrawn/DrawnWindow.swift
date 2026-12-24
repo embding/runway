@@ -108,6 +108,7 @@ enum Drag {
     func setResizable(_ resizable: Bool) { if let n = native { rw_window_set_resizable(n, resizable ? 1 : 0) } }
     func show() { if let n = native { rw_window_show(n) } }
     func showWithoutActivating() { if let n = native { rw_window_show_inactive(n) } }
+    func setMinimized(_ minimized: Bool) { if let n = native { rw_window_set_minimized(n, minimized ? 1 : 0) } }
     func center() { if let n = native { rw_window_center(n) } }
     func setPosition(_ topLeft: CGPoint) { if let n = native { rw_window_set_position(n, Double(topLeft.x), Double(topLeft.y)) } }
 
@@ -399,7 +400,7 @@ enum Drag {
             switch d {
             case let .press(w):
                 let inside = w.windowFrame.contains(p)
-                if inside != pressedInside { pressedInside = inside; invalidate() }
+                if inside != pressedInside { pressedInside = inside; w.events.onPress?(inside); invalidate() }
             case let .slider(w):
                 setSlider(w, p)
             case let .scrollThumb(w, vertical, startMouse, startOffset):
@@ -514,6 +515,7 @@ enum Drag {
             pressedInside = true
             drag = .press(w)
             rw_window_capture(n, 1)
+            w.events.onPress?(true)
         }
         invalidate()
     }
@@ -532,6 +534,7 @@ enum Drag {
         let wasInside = pressedInside
         pressedInside = false
         rw_window_capture(n, 0)
+        if case let .press(w) = d, wasInside { w.events.onPress?(false) }
         invalidate()
         guard button == 0, case let .press(w) = d, wasInside, w.windowFrame.contains(p), w.props.enabled else { return }
         activate(w, at: p, n)

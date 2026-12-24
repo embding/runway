@@ -16,7 +16,13 @@ public struct Form<Content: View>: View, PrimitiveView {
             env._inForm = true
             env._stackAxis = .vertical
         }
-        let sections = inner.resolve(content, "form")
+        var sections: [LayoutNode]
+        if ctx.env._formStyle == .grouped, !hasSections(inner) {
+            // Rows in no section are one of their own.
+            sections = Section(content: { content }).resolve(in: inner.child("section"))
+        } else {
+            sections = inner.resolve(content, "form")
+        }
         let stack = PaddingNode(EdgeInsets(top: 20, leading: 20, bottom: 20, trailing: 20),
                                 StackNode(axis: .vertical, alignment: 0, spacing: 18, children: sections.map(fillWidth)))
         let enabled = ctx.env.isScrollEnabled
@@ -25,6 +31,22 @@ public struct Form<Content: View>: View, PrimitiveView {
         return [ContainerNode(widget: w, backend: ctx.host.backend, content: stack, sizing: .scroll(horizontal: false, vertical: true, enabled: enabled))]
     }
 }
+
+extension Form {
+    private func hasSections(_ ctx: ResolveContext) -> Bool {
+        let seen = FormSections()
+        var probe = ctx.with { $0[FormSectionsKey.self] = seen }
+        probe.dryRun = true
+        _ = probe.resolve(content, "probe")
+        return seen.any
+    }
+}
+/// Notes whether a form's content has sections.
+@MainActor final class FormSections {
+    var any = false
+    nonisolated init() {}
+}
+struct FormSectionsKey: EnvironmentKey { static var defaultValue: FormSections? { nil } }
 
 /// Stretches a node to the width offered (form sections and rows do).
 @MainActor func fillWidth(_ n: LayoutNode) -> LayoutNode {
@@ -45,6 +67,7 @@ public struct Section<Parent: View, Content: View, Footer: View>: View, Primitiv
 
     func resolve(in ctx: ResolveContext) -> [LayoutNode] {
         let env = ctx.env
+        env[FormSectionsKey.self]?.any = true
         let headerNodes = ctx.with { env in
             if env.font == nil { env.font = .system(size: 13, weight: .semibold) }
         }.resolve(header, "header")
@@ -141,7 +164,7 @@ public struct LabeledContent<Label: View, Content: View>: View, PrimitiveView {
     public init(@ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) { self.content = content(); self.label = label() }
 
     func resolve(in ctx: ResolveContext) -> [LayoutNode] {
-        let lbl = ctx.resolve(label, "label")
+        let lbl = ctx.label(label)
         let value = ctx.with { env in
             if env._foreground == nil, Content.self == Text.self { env._foreground = AnyShapeStyle(HierarchicalShapeStyle.secondary) }
         }.resolve(content, "content")
@@ -567,7 +590,7 @@ public struct TabView<SelectionValue: Hashable, Content: View>: View, PrimitiveV
             ? ctx.env._mobilePreviewProfile ?? (ctx.env.horizontalSizeClass == .regular ? .ipad : .iphone)
             : nil
         let clearance = profile.map { $0.tabBarHeight + $0.tabBarBottomInset + 8 } ?? 0
-        let kids = ctx.with { $0._mobileTabBarInset = clearance }.resolve(content, "tabs")
+        let kids = ctx.with { $0._mobileTabBarInset = clearance; $0[SettingsTabsKey.self] = false }.resolve(content, "tabs")
         let items = kids.enumerated().map { index, node in
             TabItemNode.item(in: node) ?? TabBarItem(title: "Tab \(index + 1)")
         }
@@ -597,6 +620,12 @@ public struct TabView<SelectionValue: Hashable, Content: View>: View, PrimitiveV
                 ? pageFrame : PaddingNode(EdgeInsets(bottom: clearance), pageFrame)
             let bar = MobileTabBar(items: items, selected: index, profile: profile, select: select)
             return [LayerNode(primary: primary, secondary: ctx.resolve(bar, "tabBar"), alignment: .bottom, behind: false)]
+        }
+
+        // A Settings window's tabs are its toolbar: symbols over titles.
+        if ctx.env[SettingsTabsKey.self], !items.isEmpty {
+            let bar = SettingsTabBar(items: items, selected: index, select: select)
+            return [StackNode(axis: .vertical, alignment: 0.5, spacing: 0, children: ctx.resolve(bar, "tabBar") + [pageFrame])]
         }
 
         var events = WidgetEvents()
@@ -658,6 +687,61 @@ private final class TabItemNode: LayoutNode {
     override var children: [LayoutNode] { [child] }
     override func sizeThatFits(_ p: ProposedSize) -> CGSize { child.size(p) }
     override func place(_ rect: CGRect, _ sink: PlacementSink) { child.place(rect, sink) }
+}
+
+/// Set for a Settings scene's root: its TabView's tabs show as the window's toolbar.
+struct SettingsTabsKey: EnvironmentKey { static let defaultValue = false }
+
+private struct SettingsTabBar: View {
+    let items: [TabBarItem]
+    let selected: Int
+    let select: @MainActor (Int) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                ForEach(items.indices, id: \.self) { i in
+                    SettingsTabButton(item: items[i], isSelected: i == selected) { select(i) }
+                }
+            }
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            Divider()
+        }
+    }
+}
+
+private struct SettingsTabButton: View {
+    let item: TabBarItem
+    let isSelected: Bool
+    let select: @MainActor () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: select) {
+            item.label
+                .labelStyle(SettingsTabLabelStyle())
+                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                .padding(.horizontal, 6)
+                .frame(minWidth: 54)
+                .frame(height: 46)
+                .background(Color.primary.opacity(isSelected ? 0.08 : hovered ? 0.04 : 0), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityLabel(item.title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct SettingsTabLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 3) {
+            configuration.icon.font(.system(size: 18)).frame(height: 22)
+            configuration.title.font(.system(size: 11)).lineLimit(1).fixedSize()
+        }
+    }
 }
 
 private struct MobileTabBar: View {

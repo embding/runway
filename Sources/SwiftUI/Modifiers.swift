@@ -121,7 +121,12 @@ extension View {
     public func scaledToFit() -> some View { aspectRatio(nil, contentMode: .fit) }
     public func scaledToFill() -> some View { aspectRatio(nil, contentMode: .fill) }
 
-    public func offset(_ offset: CGSize) -> some View { eachNode("offset") { n, _ in OffsetNode(n, offset) } }
+    public func offset(_ offset: CGSize) -> some View {
+        eachNode("offset") { n, ctx in
+            let v = ctx.animated("offset", AnimatablePair(offset.width, offset.height))
+            return OffsetNode(n, CGSize(width: v.first, height: v.second))
+        }
+    }
     public func offset(x: CGFloat = 0, y: CGFloat = 0) -> some View { offset(CGSize(width: x, height: y)) }
     public func position(x: CGFloat = 0, y: CGFloat = 0) -> some View { position(CGPoint(x: x, y: y)) }
     public func position(_ p: CGPoint) -> some View { eachNode("position") { n, _ in PositionNode(n, p) } }
@@ -174,8 +179,6 @@ extension View {
             return [ContainerNode(widget: w, backend: ctx.host.backend, content: inner, sizing: .hug)]
         }
     }
-    public func clipShape<S: Shape>(_ shape: S, style: FillStyle = FillStyle()) -> some View { clipped() }
-    public func cornerRadius(_ radius: CGFloat, antialiased: Bool = true) -> some View { clipped() }
     public func mask<M: View>(alignment: Alignment = .center, @ViewBuilder _ mask: () -> M) -> some View { self }
     public func mask<M: View>(_ mask: M) -> some View { self }
 
@@ -296,56 +299,6 @@ public enum MoveCommandDirection: Sendable { case up, down, left, right }
 
 // MARK: Effects only Apple's renderer draws (accepted, no-ops)
 
-public struct Animation: Hashable, Sendable {
-    public static let `default` = Animation()
-    public static let linear = Animation(), easeIn = Animation(), easeOut = Animation(), easeInOut = Animation(), spring = Animation(), bouncy = Animation(), smooth = Animation(), snappy = Animation(), interactiveSpring = Animation()
-    public static func linear(duration: Double) -> Animation { Animation() }
-    public static func easeIn(duration: Double) -> Animation { Animation() }
-    public static func easeOut(duration: Double) -> Animation { Animation() }
-    public static func easeInOut(duration: Double) -> Animation { Animation() }
-    public static func spring(response: Double = 0.5, dampingFraction: Double = 0.8, blendDuration: Double = 0) -> Animation { Animation() }
-    public static func spring(duration: Double = 0.5, bounce: Double = 0, blendDuration: Double = 0) -> Animation { Animation() }
-    public static func snappy(duration: Double = 0.5, extraBounce: Double = 0) -> Animation { Animation() }
-    public static func smooth(duration: Double = 0.5, extraBounce: Double = 0) -> Animation { Animation() }
-    public static func bouncy(duration: Double = 0.5, extraBounce: Double = 0) -> Animation { Animation() }
-    public func delay(_ d: Double) -> Animation { self }
-    public func speed(_ s: Double) -> Animation { self }
-    public func repeatForever(autoreverses: Bool = true) -> Animation { self }
-    public func repeatCount(_ n: Int, autoreverses: Bool = true) -> Animation { self }
-}
-
-/// Runs the body at once: state changes re-render without animation.
-@discardableResult
-public func withAnimation<Result>(_ animation: Animation? = .default, _ body: () throws -> Result) rethrows -> Result { try body() }
-
-/// When an animation counts as complete.
-public struct AnimationCompletionCriteria: Hashable, Sendable {
-    let name: String
-    public static let logicallyComplete = AnimationCompletionCriteria(name: "logicallyComplete")
-    public static let removed = AnimationCompletionCriteria(name: "removed")
-}
-
-/// Changes apply at once here, so the completion follows on the next turn of the main queue.
-public func withAnimation<Result>(_ animation: Animation? = .default, completionCriteria: AnimationCompletionCriteria = .logicallyComplete,
-                                  _ body: () throws -> Result, completion: @escaping () -> Void) rethrows -> Result {
-    let result = try body()
-    DispatchQueue.main.async(execute: completion)
-    return result
-}
-@discardableResult
-public func withTransaction<Result>(_ transaction: Transaction, _ body: () throws -> Result) rethrows -> Result { try body() }
-
-public struct AnyTransition: Sendable {
-    public static let identity = AnyTransition(), opacity = AnyTransition(), scale = AnyTransition(), slide = AnyTransition()
-    public static func move(edge: Edge) -> AnyTransition { AnyTransition() }
-    public static func push(from edge: Edge) -> AnyTransition { AnyTransition() }
-    public static func offset(x: CGFloat = 0, y: CGFloat = 0) -> AnyTransition { AnyTransition() }
-    public static func scale(scale: CGFloat, anchor: UnitPoint = .center) -> AnyTransition { AnyTransition() }
-    public static func asymmetric(insertion: AnyTransition, removal: AnyTransition) -> AnyTransition { AnyTransition() }
-    public func combined(with other: AnyTransition) -> AnyTransition { self }
-    public func animation(_ a: Animation?) -> AnyTransition { self }
-}
-
 public struct ContentTransition: Sendable {
     public static let identity = ContentTransition(), opacity = ContentTransition(), interpolate = ContentTransition(), symbolEffect = ContentTransition()
     public static func numericText(countsDown: Bool = false) -> ContentTransition { ContentTransition() }
@@ -455,9 +408,6 @@ public struct AccessibilityActionKind: Sendable {
 public enum AccessibilityAdjustmentDirection: Sendable { case increment, decrement }
 
 extension View {
-    public func animation<V: Equatable>(_ animation: Animation?, value: V) -> some View { self }
-    public func animation(_ animation: Animation?) -> some View { self }
-    public func transition(_ t: AnyTransition) -> some View { self }
     public func contentTransition(_ t: ContentTransition) -> some View { self }
     public func symbolEffect<E: SymbolEffect>(_ effect: E, options: SymbolEffectOptions = .default, isActive: Bool = true) -> some View { self }
     public func symbolEffect<E: SymbolEffect, U: Equatable>(_ effect: E, options: SymbolEffectOptions = .default, value: U) -> some View { self }
@@ -485,26 +435,18 @@ extension View {
     public func scrollTargetBehavior<T>(_ behavior: T) -> some View { self }
     public func scrollTargetLayout(isEnabled: Bool = true) -> some View { self }
 
-    public func shadow(color: Color = Color(white: 0, opacity: 0.33), radius: CGFloat, x: CGFloat = 0, y: CGFloat = 0) -> some View { self }
-    public func blur(radius: CGFloat, opaque: Bool = false) -> some View { self }
-    public func brightness(_ amount: Double) -> some View { self }
-    public func contrast(_ amount: Double) -> some View { self }
-    public func saturation(_ amount: Double) -> some View { self }
-    public func grayscale(_ amount: Double) -> some View { self }
     public func colorMultiply(_ color: Color) -> some View { self }
     public func colorInvert() -> some View { self }
     public func blendMode(_ mode: BlendMode) -> some View { self }
     public func compositingGroup() -> some View { self }
     public func drawingGroup(opaque: Bool = false) -> some View { self }
     public func rotationEffect(_ angle: Angle, anchor: UnitPoint = .center) -> some View {
-        eachNode("rotation") { node, _ in
-            DrawingRotationNode(child: node, rotation: ShapeRotation(angle: angle, anchor: anchor))
+        eachNode("rotation") { node, ctx in
+            let angle = Angle(radians: ctx.animated("angle", angle.radians))
+            return DrawingRotationNode(child: node, rotation: ShapeRotation(angle: angle, anchor: anchor))
         }
     }
     public func rotation3DEffect(_ angle: Angle, axis: (x: CGFloat, y: CGFloat, z: CGFloat), anchor: UnitPoint = .center) -> some View { self }
-    public func scaleEffect(_ s: CGFloat, anchor: UnitPoint = .center) -> some View { self }
-    public func scaleEffect(_ s: CGSize, anchor: UnitPoint = .center) -> some View { self }
-    public func scaleEffect(x: CGFloat = 1, y: CGFloat = 1, anchor: UnitPoint = .center) -> some View { self }
     public func matchedGeometryEffect<ID: Hashable>(id: ID, in namespace: Namespace.ID, isSource: Bool = true) -> some View { self }
     public func textSelection<S: TextSelectability>(_ selectability: S) -> some View { environment { $0._textSelectable = S.allowsSelection } }
     @_disfavoredOverload public func textContentType(_ type: Any?) -> some View { self }

@@ -1,6 +1,7 @@
-// CryptoKit's hashing and HMAC for Linux and Windows, in Swift. (For
-// encryption and signatures, swift-crypto's `Crypto` module is the
-// cross-platform route; this covers what apps use for digests.)
+// CryptoKit's hashing and HMAC for Linux and Windows, in Swift (encryption
+// and key agreement are in Encryption.swift). Not swift-crypto: it asks
+// `canImport(Darwin)` and `canImport(CryptoKit)` what to compile, and Runway
+// has modules by both names.
 
 import Foundation
 
@@ -100,12 +101,12 @@ public struct SHA256: HashFunction {
     }
 }
 
-public struct SymmetricKey: Sendable {
+public struct SymmetricKey: Sendable, ContiguousBytes, Equatable {
+    public static func == (a: Self, b: Self) -> Bool { constantTimeEqual(a.bytes, b.bytes) }
     let bytes: [UInt8]
     public init<D: ContiguousBytes>(data: D) { bytes = data.withUnsafeBytes { Array($0) } }
     public init(size: SymmetricKeySize) {
-        var g = SystemRandomNumberGenerator()
-        bytes = (0..<size.bitCount / 8).map { _ in UInt8.random(in: 0...255, using: &g) }
+        bytes = secureRandomBytes(size.bitCount / 8)
     }
     public var bitCount: Int { bytes.count * 8 }
     public func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R { try bytes.withUnsafeBytes(body) }
@@ -117,7 +118,10 @@ public struct SymmetricKeySize: Sendable {
     public static let bits128 = SymmetricKeySize(bitCount: 128), bits192 = SymmetricKeySize(bitCount: 192), bits256 = SymmetricKeySize(bitCount: 256)
 }
 
-public struct HashedAuthenticationCode<H: HashFunction>: Hashable, Sendable, Sequence {
+public struct HashedAuthenticationCode<H: HashFunction>: Hashable, Sendable, Sequence, ContiguousBytes {
+    public static func == (a: Self, b: Self) -> Bool { constantTimeEqual(a.bytes, b.bytes) }
+    public var byteCount: Int { bytes.count }
+
     public let bytes: [UInt8]
     public func makeIterator() -> IndexingIterator<[UInt8]> { bytes.makeIterator() }
     public func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R { try bytes.withUnsafeBytes(body) }
@@ -137,7 +141,10 @@ public struct HMAC<H: HashFunction> {
         return HashedAuthenticationCode(bytes: Array(outer.finalize()))
     }
     public static func isValidAuthenticationCode<D: DataProtocol>(_ code: HashedAuthenticationCode<H>, authenticating data: D, using key: SymmetricKey) -> Bool {
-        authenticationCode(for: data, using: key).bytes == code.bytes
+        authenticationCode(for: data, using: key) == code
+    }
+    public static func isValidAuthenticationCode<C: ContiguousBytes, D: DataProtocol>(_ code: C, authenticating data: D, using key: SymmetricKey) -> Bool {
+        constantTimeEqual(authenticationCode(for: data, using: key).bytes, code.withUnsafeBytes { Array($0) })
     }
 }
 

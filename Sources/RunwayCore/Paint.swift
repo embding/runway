@@ -132,6 +132,38 @@ extension ShapePath {
     }
 }
 
+extension ShapePath {
+    /// The shape as moves, lines and curves.
+    public var elements: [PathElement] {
+        switch self {
+        case let .path(e): return e
+        case let .inset(s, d):
+            if case .inset = s.insetBy(d) { return s.elements }   // paths have no inset geometry
+            return s.insetBy(d).elements
+        case let .rect(r):
+            return [.move(CGPoint(x: r.minX, y: r.minY)), .line(CGPoint(x: r.maxX, y: r.minY)), .line(CGPoint(x: r.maxX, y: r.maxY)),
+                    .line(CGPoint(x: r.minX, y: r.maxY)), .close]
+        case let .ellipse(r):
+            return Self.corners(r, rx: r.width / 2, ry: r.height / 2)
+        case let .roundedRect(r, radius):
+            let rad = max(0, min(radius, r.width / 2, r.height / 2))
+            return rad == 0 ? ShapePath.rect(r).elements : Self.corners(r, rx: rad, ry: rad)
+        }
+    }
+    private static func corners(_ r: CGRect, rx: CGFloat, ry: CGFloat) -> [PathElement] {
+        let kx = 0.4477152502 * rx, ky = 0.4477152502 * ry
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+        return [.move(p(r.minX + rx, r.minY)), .line(p(r.maxX - rx, r.minY)),
+                .curve(p(r.maxX, r.minY + ry), control1: p(r.maxX - kx, r.minY), control2: p(r.maxX, r.minY + ky)),
+                .line(p(r.maxX, r.maxY - ry)),
+                .curve(p(r.maxX - rx, r.maxY), control1: p(r.maxX, r.maxY - ky), control2: p(r.maxX - kx, r.maxY)),
+                .line(p(r.minX + rx, r.maxY)),
+                .curve(p(r.minX, r.maxY - ry), control1: p(r.minX + kx, r.maxY), control2: p(r.minX, r.maxY - ky)),
+                .line(p(r.minX, r.minY + ry)),
+                .curve(p(r.minX + rx, r.minY), control1: p(r.minX, r.minY + ky), control2: p(r.minX + kx, r.minY)), .close]
+    }
+}
+
 public enum PathElement: Hashable, Sendable {
     case move(CGPoint)
     case line(CGPoint)

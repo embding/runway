@@ -72,7 +72,78 @@ import CRunwayDrawn
     private func snap(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
     private var hairline: CGFloat { scale >= 2 ? 0.5 : 1 / scale }
 
+    /// Draws a widget through its effect and the animation it's in.
     private func paint(_ w: DrawnWidget, origin: CGPoint, clip: CGRect, alpha: Double) {
+        guard w.effect != .none || w.presentation != .settled else { paintPlain(w, origin: origin, clip: clip, alpha: alpha); return }
+        let e = w.effect, p = w.presentation
+        let a = alpha * e.opacity * p.opacity
+        guard a > 0.004 else { return }
+        let o = CGPoint(x: snap(origin.x + w.frame.minX), y: snap(origin.y + w.frame.minY))
+        let m = e.transform.concatenating(p.transform)
+        var clip = clip
+        if !m.isIdentity {
+            // About the widget's top left, in window coordinates.
+            let t = CGAffineTransform(translationX: -o.x, y: -o.y).concatenating(m).concatenating(CGAffineTransform(translationX: o.x, y: o.y))
+            rw_draw_push_group(n, Double(t.a), Double(t.b), Double(t.c), Double(t.d), Double(t.tx), Double(t.ty))
+            // What's cut off outside may show once moved: cull in the moved space.
+            clip = abs(t.a * t.d - t.b * t.c) > 1e-6 ? clip.applying(t.inverted()) : clip
+        }
+        if let s = e.shadow, s.color.a > 0, let shape = silhouette(w, origin: origin) {
+            shadow(shape.rect, shape.radius, s, alpha: a)
+        }
+        if let path = w.clipPath {
+            rw_draw_set_offset(n, Double(o.x), Double(o.y))
+            rw_draw_push_clip_path(n, path.pointer)
+        }
+        paintPlain(w, origin: origin, clip: clip, alpha: a)
+        if w.clipPath != nil {
+            rw_draw_set_offset(n, 0, 0)
+            rw_draw_pop_clip(n)
+        }
+        if !m.isIdentity { rw_draw_pop_group(n) }
+    }
+
+    /// The outline a view's shadow follows: its clip, or the first thing
+    /// filled in it (a card's background).
+    private func silhouette(_ w: DrawnWidget, origin: CGPoint) -> (rect: CGRect, radius: CGFloat)? {
+        let o = CGPoint(x: origin.x + w.frame.minX, y: origin.y + w.frame.minY)
+        func box(_ s: ShapePath) -> (rect: CGRect, radius: CGFloat) {
+            let r = s.bounds.offsetBy(dx: o.x, dy: o.y)
+            switch s {
+            case let .roundedRect(_, radius): return (r, radius)
+            case .ellipse: return (r, min(r.width, r.height) / 2)
+            default: return (r, 0)
+            }
+        }
+        if let c = w.effect.clip { return box(c) }
+        for d in w.props.drawing { if case let .fill(s, paint) = d, paint.averageColor.a > 0.02 { return box(s) } }
+        if case .text = w.kind { return nil }
+        for c in w.children { if let s = silhouette(c, origin: o) { return s } }
+        return nil
+    }
+
+    /// A Gaussian shadow of a rounded rectangle, built from nested fills
+    /// whose opacities add up to the blurred edge's profile.
+    private func shadow(_ rect: CGRect, _ radius: CGFloat, _ s: VisualEffect.Shadow, alpha: Double) {
+        rw_draw_set_offset(n, 0, 0)
+        rw_draw_set_alpha(n, Float(alpha))
+        let r = rect.offsetBy(dx: s.x, dy: s.y)
+        let sigma = max(0.01, Double(s.radius))
+        let steps = max(1, min(28, Int((sigma * 2.4).rounded(.up))))
+        var drawn = 0.0
+        for i in 0..<steps {
+            // From 2.2σ outside the edge to 2.2σ inside it.
+            let out = sigma * 2.2 * (1 - 2 * (Double(i) + 0.5) / Double(steps))
+            let coverage = 0.5 * erfc(out / (sigma * 2.0.squareRoot())) * s.color.a
+            let layer = (coverage - drawn) / max(1e-6, 1 - drawn)
+            drawn = coverage
+            let ring = r.insetBy(dx: -out, dy: -out)
+            guard ring.width > 0, ring.height > 0, layer > 0 else { continue }
+            fill(ring, max(0, min(radius + max(0, out) + sigma * 0.5, min(ring.width, ring.height) / 2)), s.color.withAlpha(layer))
+        }
+    }
+
+    private func paintPlain(_ w: DrawnWidget, origin: CGPoint, clip: CGRect, alpha: Double) {
         let a = alpha * w.props.opacity
         guard a > 0.004 else { return }
         let f = CGRect(x: snap(origin.x + w.frame.minX), y: snap(origin.y + w.frame.minY),

@@ -130,6 +130,7 @@ open class NSWindow: NSResponder, NSAppearanceCustomization, NSUserInterfaceItem
     public static let didChangeOcclusionStateNotification = Notification.Name("NSWindowDidChangeOcclusionStateNotification")
     public static let didEnterFullScreenNotification = Notification.Name("NSWindowDidEnterFullScreenNotification")
     public static let didExitFullScreenNotification = Notification.Name("NSWindowDidExitFullScreenNotification")
+    public static let didDeminiaturizeNotification = Notification.Name("NSWindowDidDeminiaturizeNotification")
     public static let didMiniaturizeNotification = Notification.Name("NSWindowDidMiniaturizeNotification")
     public static let didUpdateNotification = Notification.Name("NSWindowDidUpdateNotification")
 
@@ -150,6 +151,10 @@ open class NSWindow: NSResponder, NSAppearanceCustomization, NSUserInterfaceItem
     open var titlebarSeparatorStyle: TitlebarSeparatorStyle = .automatic
     open var toolbarStyle: ToolbarStyle = .automatic { didSet { if toolbarStyle != oldValue { chromeDidChange() } } }
     open var collectionBehavior: CollectionBehavior = []
+    /// Whether other apps may capture the window. Neither X11 nor Wayland
+    /// lets a window opt out; Windows does (see the drawn backend).
+    public enum SharingType: UInt, Sendable { case none = 0, readOnly = 1, readWrite = 2 }
+    open var sharingType: SharingType = .readOnly
     open var level: Level = .normal
     open var isMovableByWindowBackground = false
     open var isMovable = true
@@ -196,7 +201,7 @@ open class NSWindow: NSResponder, NSAppearanceCustomization, NSUserInterfaceItem
     open private(set) var isVisible = false
     open private(set) var isKeyWindow = false
     open private(set) var isMainWindow = false
-    open var isMiniaturized: Bool { false }
+    open internal(set) var isMiniaturized = false
     open var isZoomed: Bool { false }
     open var isOnActiveSpace: Bool { true }
     open var occlusionState: OcclusionState { isVisible ? .visible : [] }
@@ -479,6 +484,11 @@ open class NSWindow: NSResponder, NSAppearanceCustomization, NSUserInterfaceItem
     open var canBecomeMain: Bool { styleMask.contains(.titled) && !isSheet }
 
     open func becomeKey() {
+        // The desktop brought it back from the taskbar.
+        if isMiniaturized {
+            isMiniaturized = false
+            post(Self.didDeminiaturizeNotification) { $0.windowDidDeminiaturize($1) }
+        }
         guard !isKeyWindow else { return }
         if let k = NSApp._keyWindow, k !== self { k.resignKey() }
         isKeyWindow = true
@@ -535,8 +545,18 @@ open class NSWindow: NSResponder, NSAppearanceCustomization, NSUserInterfaceItem
         NSApp.unregister(self)
     }
     open func performMiniaturize(_ sender: Any?) { miniaturize(sender) }
-    open func miniaturize(_ sender: Any?) {}
-    open func deminiaturize(_ sender: Any?) {}
+    open func miniaturize(_ sender: Any?) {
+        guard let n = nativeWindow, !isMiniaturized else { return }
+        n.setMinimized(true)
+        isMiniaturized = true
+        post(Self.didMiniaturizeNotification) { $0.windowDidMiniaturize($1) }
+    }
+    open func deminiaturize(_ sender: Any?) {
+        guard let n = nativeWindow, isMiniaturized else { return }
+        n.setMinimized(false)
+        isMiniaturized = false
+        post(Self.didDeminiaturizeNotification) { $0.windowDidDeminiaturize($1) }
+    }
     open func performZoom(_ sender: Any?) { zoom(sender) }
     open func zoom(_ sender: Any?) {
         guard let s = screen?.visibleFrame else { return }
@@ -1309,13 +1329,18 @@ open class NSWindow: NSResponder, NSAppearanceCustomization, NSUserInterfaceItem
     /// apps can measure against them; otherwise a button that isn't in a
     /// view tree stands for each, so code can still configure and hide it.
     open func standardWindowButton(_ b: ButtonType) -> NSButton? {
-        if let placed = windowButtonView(b) as? NSButton { return placed }
+        placeWindowButtons()
+        return standardButton(b)
+    }
+    func standardButton(_ b: ButtonType) -> NSButton {
         if let existing = _standardButtons[b.rawValue] { return existing }
-        let button = NSButton()
+        let button = WindowButton.make(b, for: self)
         _standardButtons[b.rawValue] = button
         return button
     }
     private var _standardButtons: [UInt: NSButton] = [:]
+    /// The app has moved the window buttons into a view of its own.
+    var hostsWindowButtons = false
     /// Holds the buttons standardWindowButton(_:) returns in the band.
     var windowButtonHost: NSView?
     open func addTitlebarAccessoryViewController(_ vc: NSViewController) {}

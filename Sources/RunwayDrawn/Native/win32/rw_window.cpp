@@ -431,6 +431,10 @@ extern "C" void rw_window_set_position(rw_window *w, double x, double y) {
     SetWindowPos(w->hwnd, nullptr, (int)lround(x * s), (int)lround(y * s), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+extern "C" void rw_window_set_minimized(rw_window *w, int minimized) {
+    if (w && w->hwnd && !w->popup) ShowWindow(w->hwnd, minimized ? SW_MINIMIZE : SW_RESTORE);
+}
+
 extern "C" void rw_window_show(rw_window *w) {
     if (!w->shown) {
         w->shown = true;

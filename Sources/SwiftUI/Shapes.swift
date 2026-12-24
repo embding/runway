@@ -9,6 +9,7 @@ public struct Path: Hashable, Sendable {
     var elements: [PathElement] = []
     var simple: ShapePath?
     public init() {}
+    init(elements: [PathElement]) { self.elements = elements }
     public init(_ rect: CGRect) { simple = .rect(rect); addRect(rect) }
     public init(roundedRect rect: CGRect, cornerRadius: CGFloat, style: RoundedCornerStyle = .continuous) {
         simple = .roundedRect(rect, radius: cornerRadius)
@@ -184,6 +185,59 @@ extension ShapePath {
     }
 }
 
+extension ShapePath {
+    /// The same area under the winding rule backends fill with: outlines
+    /// turn one way at even depths and the other way at odd ones.
+    var evenOddAsWinding: ShapePath {
+        guard case let .path(els) = self else { return self }
+        var parts: [[PathElement]] = []
+        for e in els {
+            if case .move = e { parts.append([]) }
+            if parts.isEmpty { parts.append([]) }
+            parts[parts.count - 1].append(e)
+        }
+        guard parts.count > 1 else { return self }
+        let outlines = parts.map { Path(elements: $0).cgPath.flattened(tolerance: 0.25).flatMap(\.points) }
+        func inside(_ p: CGPoint, _ poly: [CGPoint]) -> Bool {
+            var hit = false
+            for (i, a) in poly.enumerated() {
+                let b = poly[(i + 1) % poly.count]
+                if (a.y > p.y) != (b.y > p.y), p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x { hit.toggle() }
+            }
+            return hit
+        }
+        var out: [PathElement] = []
+        for (i, outline) in outlines.enumerated() {
+            guard let first = outline.first, outline.count > 2 else { continue }
+            let area = zip(outline, outline.dropFirst() + [first]).reduce(CGFloat(0)) { $0 + $1.0.x * $1.1.y - $1.1.x * $1.0.y }
+            let depth = outlines.indices.filter { $0 != i && inside(first, outlines[$0]) }.count
+            out += (area > 0) == (depth % 2 == 0) ? parts[i] : Self.reversed(parts[i])
+        }
+        return .path(out)
+    }
+    private static func reversed(_ els: [PathElement]) -> [PathElement] {
+        var points: [CGPoint] = [], steps: [(PathElement, from: CGPoint)] = [], at = CGPoint.zero
+        for e in els {
+            switch e {
+            case let .move(p): at = p; points.append(p)
+            case let .line(p), let .quad(p, _), let .curve(p, _, _): steps.append((e, at)); at = p
+            case .close: break
+            }
+        }
+        var out: [PathElement] = [.move(at)]
+        for (e, from) in steps.reversed() {
+            switch e {
+            case .line: out.append(.line(from))
+            case let .quad(_, c): out.append(.quad(from, control: c))
+            case let .curve(_, a, b): out.append(.curve(from, control1: b, control2: a))
+            default: break
+            }
+        }
+        out.append(.close)
+        return out
+    }
+}
+
 extension DrawCommand {
     func applying(_ transform: CGAffineTransform) -> DrawCommand {
         switch self {
@@ -253,7 +307,7 @@ public struct StrokeStyle: Hashable, Sendable {
     }
 }
 
-public protocol Shape: View, Sendable {
+public protocol Shape: View, Animatable, Sendable {
     func path(in rect: CGRect) -> Path
 }
 
@@ -269,7 +323,9 @@ extension Path: Shape {
 extension Shape {
     public var body: some View { _ShapeView(shape: self, style: AnyShapeStyle(ForegroundStyle()), stroke: nil) }
     public func fill<S: ShapeStyle>(_ style: S = ForegroundStyle(), style fillStyle: FillStyle = FillStyle()) -> _ShapeView<Self> {
-        _ShapeView(shape: self, style: AnyShapeStyle(style), stroke: nil)
+        var v = _ShapeView(shape: self, style: AnyShapeStyle(style), stroke: nil)
+        v.evenOdd = fillStyle.isEOFilled
+        return v
     }
     public func stroke<S: ShapeStyle>(_ style: S, lineWidth: CGFloat = 1) -> _ShapeView<Self> {
         _ShapeView(shape: self, style: AnyShapeStyle(style), stroke: StrokeStyle(lineWidth: lineWidth))
@@ -285,13 +341,36 @@ extension Shape {
     public func rotation(_ angle: Angle, anchor: UnitPoint = .center) -> some Shape {
         RotatedShape(shape: self, angle: angle, anchor: anchor)
     }
-    public func offset(x: CGFloat = 0, y: CGFloat = 0) -> Self { self }
+    public func offset(x: CGFloat = 0, y: CGFloat = 0) -> some Shape { MovedShape(shape: self, transform: CGAffineTransform(translationX: x, y: y)) }
+    public func offset(_ offset: CGSize) -> some Shape { self.offset(x: offset.width, y: offset.height) }
+    public func scale(_ scale: CGFloat, anchor: UnitPoint = .center) -> some Shape { ScaledShape(shape: self, scale: CGSize(width: scale, height: scale), anchor: anchor) }
+    public func scale(x: CGFloat = 1, y: CGFloat = 1, anchor: UnitPoint = .center) -> some Shape { ScaledShape(shape: self, scale: CGSize(width: x, height: y), anchor: anchor) }
+    public func transform(_ transform: CGAffineTransform) -> some Shape { MovedShape(shape: self, transform: transform) }
+}
+
+private struct MovedShape<Base: Shape>: Shape {
+    let shape: Base
+    let transform: CGAffineTransform
+    func path(in rect: CGRect) -> Path { shape.path(in: rect).applying(transform) }
+}
+private struct ScaledShape<Base: Shape>: Shape {
+    let shape: Base
+    let scale: CGSize
+    let anchor: UnitPoint
+    func path(in rect: CGRect) -> Path {
+        let x = rect.minX + anchor.x * rect.width, y = rect.minY + anchor.y * rect.height
+        return shape.path(in: rect).applying(CGAffineTransform(a: scale.width, b: 0, c: 0, d: scale.height, tx: x * (1 - scale.width), ty: y * (1 - scale.height)))
+    }
 }
 
 private struct TrimmedShape<Base: Shape>: Shape {
-    let shape: Base
-    let from: CGFloat
-    let to: CGFloat
+    var shape: Base
+    var from: CGFloat
+    var to: CGFloat
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, Base.AnimatableData> {
+        get { AnimatablePair(AnimatablePair(from, to), shape.animatableData) }
+        set { from = newValue.first.first; to = newValue.first.second; shape.animatableData = newValue.second }
+    }
     func path(in rect: CGRect) -> Path { shape.path(in: rect).trimmedPath(from: from, to: to) }
 }
 
@@ -339,6 +418,7 @@ public struct _ShapeView<S: Shape>: View, PrimitiveView {
     let style: AnyShapeStyle
     let stroke: StrokeStyle?
     var insetStroke = false
+    var evenOdd = false
     var extra: [(AnyShapeStyle, StrokeStyle?, Bool)] = []
 
     /// `.fill(…).stroke(…)` layered, as in SwiftUI 6.
@@ -352,8 +432,16 @@ public struct _ShapeView<S: Shape>: View, PrimitiveView {
     func resolve(in ctx: ResolveContext) -> [LayoutNode] {
         let env = ctx.env
         let layers = [(style, stroke, insetStroke)] + extra
-        let paints = layers.map { ($0.0.resolvePaint(env, role: .fill).multiplyingAlpha(env._opacity), $0.1, $0.2) }
-        let shape = self.shape
+        let paints = layers.enumerated().map { i, layer -> (Paint, StrokeStyle?, Bool) in
+            var paint = layer.0.resolvePaint(env, role: .fill)
+            if case let .color(c) = paint { paint = .color(ctx.animated("paint\(i)", RGBAVector(c)).rgba) }
+            return (paint.multiplyingAlpha(env._opacity), layer.1, layer.2)
+        }
+        var shape = self.shape
+        if S.AnimatableData.self != EmptyAnimatableData.self {
+            shape.animatableData = ctx.animated("shape", shape.animatableData)
+        }
+        let drawn = shape, evenOdd = evenOdd
         var p = WidgetProps()
         p.tooltip = env._help
         // A filled shape takes hits where it's drawn, as in SwiftUI (a clear
@@ -362,10 +450,11 @@ public struct _ShapeView<S: Shape>: View, PrimitiveView {
         return [ShapeNode(widget: ctx.widget(.canvas), backend: ctx.host.backend, props: p, events: WidgetEvents()) { rect in
             paints.map { paint, stroke, inset in
                 if let stroke {
-                    let path = shape.path(in: inset ? rect.insetBy(dx: stroke.lineWidth / 2, dy: stroke.lineWidth / 2) : rect).shapePath
+                    let path = drawn.path(in: inset ? rect.insetBy(dx: stroke.lineWidth / 2, dy: stroke.lineWidth / 2) : rect).shapePath
                     return .stroke(path, paint, style: stroke.drawingStyle)
                 }
-                return .fill(shape.path(in: rect).shapePath, paint)
+                let path = drawn.path(in: rect).shapePath
+                return .fill(evenOdd ? path.evenOddAsWinding : path, paint)
             }
         }]
     }
@@ -373,8 +462,9 @@ public struct _ShapeView<S: Shape>: View, PrimitiveView {
 
 public struct Rectangle: InsettableShape {
     public init() {}
-    public func path(in rect: CGRect) -> Path { Path(rect) }
-    public func inset(by amount: CGFloat) -> Rectangle { self }
+    private var insetAmount: CGFloat = 0
+    public func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: insetAmount, dy: insetAmount)) }
+    public func inset(by amount: CGFloat) -> Rectangle { var r = self; r.insetAmount += amount; return r }
 }
 
 public struct RoundedRectangle: InsettableShape {
@@ -382,17 +472,48 @@ public struct RoundedRectangle: InsettableShape {
     public var style: RoundedCornerStyle
     public init(cornerRadius: CGFloat, style: RoundedCornerStyle = .continuous) { cornerSize = CGSize(width: cornerRadius, height: cornerRadius); self.style = style }
     public init(cornerSize: CGSize, style: RoundedCornerStyle = .continuous) { self.cornerSize = cornerSize; self.style = style }
-    public func path(in rect: CGRect) -> Path { Path(roundedRect: rect, cornerRadius: min(cornerSize.width, rect.width / 2, rect.height / 2)) }
-    public func inset(by amount: CGFloat) -> RoundedRectangle { self }
+    private var insetAmount: CGFloat = 0
+    public var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(cornerSize.width, cornerSize.height) }
+        set { cornerSize = CGSize(width: newValue.first, height: newValue.second) }
+    }
+    public func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: insetAmount, dy: insetAmount)
+        return Path(roundedRect: r, cornerRadius: max(0, min(cornerSize.width - insetAmount, r.width / 2, r.height / 2)))
+    }
+    public func inset(by amount: CGFloat) -> RoundedRectangle { var r = self; r.insetAmount += amount; return r }
 }
 
 public struct UnevenRoundedRectangle: InsettableShape {
-    let radius: CGFloat
+    public var cornerRadii: RectangleCornerRadii
+    public var style: RoundedCornerStyle
+    private var insetAmount: CGFloat = 0
+    public init(cornerRadii: RectangleCornerRadii, style: RoundedCornerStyle = .continuous) { self.cornerRadii = cornerRadii; self.style = style }
     public init(topLeadingRadius: CGFloat = 0, bottomLeadingRadius: CGFloat = 0, bottomTrailingRadius: CGFloat = 0, topTrailingRadius: CGFloat = 0, style: RoundedCornerStyle = .continuous) {
-        radius = max(topLeadingRadius, bottomLeadingRadius, bottomTrailingRadius, topTrailingRadius)
+        self.init(cornerRadii: RectangleCornerRadii(topLeading: topLeadingRadius, bottomLeading: bottomLeadingRadius,
+                                                    bottomTrailing: bottomTrailingRadius, topTrailing: topTrailingRadius), style: style)
     }
-    public func path(in rect: CGRect) -> Path { Path(roundedRect: rect, cornerRadius: radius) }
-    public func inset(by amount: CGFloat) -> UnevenRoundedRectangle { self }
+    public func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: insetAmount, dy: insetAmount)
+        let limit = max(0, min(r.width, r.height) / 2)
+        func fit(_ radius: CGFloat) -> CGFloat { min(limit, max(0, radius - insetAmount)) }
+        let tl = fit(cornerRadii.topLeading), bl = fit(cornerRadii.bottomLeading), br = fit(cornerRadii.bottomTrailing), tr = fit(cornerRadii.topTrailing)
+        if tl == bl, bl == br, br == tr { return Path(roundedRect: r, cornerRadius: tl) }
+        let k: CGFloat = 1 - 0.5522847498
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX + tl, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX - tr, y: r.minY))
+        if tr > 0 { p.addCurve(to: CGPoint(x: r.maxX, y: r.minY + tr), control1: CGPoint(x: r.maxX - tr * k, y: r.minY), control2: CGPoint(x: r.maxX, y: r.minY + tr * k)) }
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - br))
+        if br > 0 { p.addCurve(to: CGPoint(x: r.maxX - br, y: r.maxY), control1: CGPoint(x: r.maxX, y: r.maxY - br * k), control2: CGPoint(x: r.maxX - br * k, y: r.maxY)) }
+        p.addLine(to: CGPoint(x: r.minX + bl, y: r.maxY))
+        if bl > 0 { p.addCurve(to: CGPoint(x: r.minX, y: r.maxY - bl), control1: CGPoint(x: r.minX + bl * k, y: r.maxY), control2: CGPoint(x: r.minX, y: r.maxY - bl * k)) }
+        p.addLine(to: CGPoint(x: r.minX, y: r.minY + tl))
+        if tl > 0 { p.addCurve(to: CGPoint(x: r.minX + tl, y: r.minY), control1: CGPoint(x: r.minX, y: r.minY + tl * k), control2: CGPoint(x: r.minX + tl * k, y: r.minY)) }
+        p.closeSubpath()
+        return p
+    }
+    public func inset(by amount: CGFloat) -> UnevenRoundedRectangle { var r = self; r.insetAmount += amount; return r }
 }
 
 public struct Circle: InsettableShape {
@@ -412,8 +533,9 @@ public struct Circle: InsettableShape {
 
 public struct Ellipse: InsettableShape {
     public init() {}
-    public func path(in rect: CGRect) -> Path { Path(ellipseIn: rect) }
-    public func inset(by amount: CGFloat) -> Ellipse { self }
+    private var insetAmount: CGFloat = 0
+    public func path(in rect: CGRect) -> Path { Path(ellipseIn: rect.insetBy(dx: insetAmount, dy: insetAmount)) }
+    public func inset(by amount: CGFloat) -> Ellipse { var e = self; e.insetAmount += amount; return e }
 }
 
 public struct Capsule: InsettableShape {

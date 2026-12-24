@@ -290,7 +290,7 @@ extension NSObject {
 
     /// `valueForKey:` over the class's `@objc` properties (nil, with a log
     /// line, for an unknown key, where the Mac raises).
-    public func value(forKey key: String) -> Any? {
+    @_disfavoredOverload public func value(forKey key: String) -> Any? {
         var m = Message(.value(key))
         if handle(self, &m) { return m.result }
         return value(forUndefinedKey: key)
@@ -302,7 +302,7 @@ extension NSObject {
     }
 
     /// `setValue:forKey:`; notifies observers like the Mac does.
-    public func setValue(_ value: Any?, forKey key: String) {
+    @_disfavoredOverload public func setValue(_ value: Any?, forKey key: String) {
         let old = KVO.valueForKey(self, key)
         var m = Message(.setValue(key, value))
         guard handle(self, &m) else {
@@ -321,7 +321,7 @@ extension NSObject {
         (target.flatMap { flatten($0) } as? NSObject)?.setValue(value, forKey: last)
     }
 
-    public func setValuesForKeys(_ keyedValues: [String: Any]) {
+    @_disfavoredOverload public func setValuesForKeys(_ keyedValues: [String: Any]) {
         for (k, v) in keyedValues { setValue(v, forKey: k) }
     }
 

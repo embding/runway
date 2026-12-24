@@ -4,6 +4,7 @@
 // swift-corelibs-foundation marks unavailable.
 
 import Foundation
+import CRunwayFoundation
 #if canImport(Glibc)
 import Glibc
 #elseif canImport(Musl)
@@ -456,4 +457,35 @@ public enum RunwaySignals {
         signal(SIGPIPE, SIG_IGN)
         #endif
     }
+}
+
+// MARK: Memory and activities
+
+public typealias malloc_zone_t = OpaquePointer
+/// Gives freed memory back to the system (`malloc_trim` with glibc);
+/// returns how much, which isn't known here (0).
+@discardableResult
+public func malloc_zone_pressure_relief(_ zone: malloc_zone_t?, _ goal: Int) -> Int {
+    runway_release_free_memory()
+    return 0
+}
+
+extension ProcessInfo {
+    public struct ActivityOptions: OptionSet, Sendable {
+        public let rawValue: UInt64
+        public init(rawValue: UInt64) { self.rawValue = rawValue }
+        public static let idleDisplaySleepDisabled = Self(rawValue: 1 << 40), idleSystemSleepDisabled = Self(rawValue: 1 << 20)
+        public static let suddenTerminationDisabled = Self(rawValue: 1 << 14), automaticTerminationDisabled = Self(rawValue: 1 << 15)
+        public static let userInitiated = Self(rawValue: 0x00FFFFFF | 1 << 20)
+        public static let userInitiatedAllowingIdleSystemSleep = Self(rawValue: 0x00FFFFFF & ~(1 << 20))
+        public static let background = Self(rawValue: 0xFF), latencyCritical = Self(rawValue: 0xFF00000000)
+    }
+    private final class Activity: NSObject, @unchecked Sendable { let reason: String; init(reason: String) { self.reason = reason } }
+
+    /// Work the system shouldn't slow down. Linux and Windows don't throttle
+    /// background apps as App Nap does, so there's nothing to turn off; they
+    /// may still put an idle computer to sleep.
+    public func beginActivity(options: ActivityOptions = [], reason: String) -> any NSObjectProtocol { Activity(reason: reason) }
+    public func endActivity(_ activity: any NSObjectProtocol) {}
+    public func performActivity(options: ActivityOptions = [], reason: String, using block: @escaping () -> Void) { block() }
 }

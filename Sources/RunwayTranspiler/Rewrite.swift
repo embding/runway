@@ -641,6 +641,32 @@ final class Rewriter: SyntaxVisitor {
         return .visitChildren
     }
 
+    /// A type of the app's with its own string subscript (a JSON value) says
+    /// so, for `RunwayObjC.keyed` to use it in the lookups above.
+    override func visit(_ node: SubscriptDeclSyntax) -> SyntaxVisitorContinueKind {
+        guard let c = contexts.last, c.kind != "actor", c.kind != "protocol",
+              node.genericParameterClause == nil, node.genericWhereClause == nil,
+              !node.modifiers.has("static"), !node.modifiers.has("class"),
+              !["private", "fileprivate"].contains(node.modifiers.accessLevel),
+              node.parameterClause.parameters.count == 1, let p = node.parameterClause.parameters.first,
+              p.secondName == nil || p.firstName.tokenKind == .wildcard, p.type.trimmedDescription == "String",
+              !node.returnClause.type.trimmedDescription.contains("some "),
+              !(node.accessorBlock?.trimmedDescription.contains("get async") ?? false), !(node.accessorBlock?.trimmedDescription.contains("get throws") ?? false)
+        else { return .visitChildren }
+        let type = index.resolveTypeName(c.name)
+        guard index.classFact(type) != nil || index.files.values.contains(where: { $0.nonClassTypes.contains(type) }) else { return .visitChildren }
+        // Nothing outside a private type, or a constrained extension, could say it.
+        var parent = node.parent
+        while let q = parent {
+            if let d = q.asProtocol(WithModifiersSyntax.self), !q.is(SubscriptDeclSyntax.self), d.modifiers.accessLevel == "private" { return .visitChildren }
+            if q.as(ExtensionDeclSyntax.self)?.genericWhereClause != nil { return .visitChildren }
+            parent = q.parent
+        }
+        let conformance = Generate.wrap(ifConditions(of: node), "extension \(type): RunwayObjC.StringSubscriptable {}")
+        if !tail.contains(conformance) { tail.append(conformance) }
+        return .visitChildren
+    }
+
     /// A macOS developer-tool path written as a literal (the Command Line
     /// Tools' git, Xcode's swift) finds the host's tool of that name at run
     /// time. Only plain literals in expressions; not patterns or raw values.

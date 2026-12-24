@@ -210,6 +210,7 @@ extension NSAttributedString {
         public static let rtfd = DocumentType(rawValue: "NSRTFD"), html = DocumentType(rawValue: "NSHTML")
         public static let docFormat = DocumentType(rawValue: "NSDocFormat"), wordML = DocumentType(rawValue: "NSWordML")
         public static let webArchive = DocumentType(rawValue: "NSWebArchive"), officeOpenXML = DocumentType(rawValue: "NSOfficeOpenXML")
+        public static let openDocument = DocumentType(rawValue: "NSOpenDocument")
     }
     public struct DocumentReadingOptionKey: RawRepresentable, Hashable, Sendable {
         public let rawValue: String
@@ -244,6 +245,11 @@ extension NSAttributedString {
         let type = options[.documentType] as? DocumentType
         if type == .html || (type == nil && String(data: data.prefix(256), encoding: .utf8)?.lowercased().contains("<html") == true) {
             guard let s = NSAttributedString(html: data, options: options, documentAttributes: dict) else { throw CocoaError(.fileReadCorruptFile) }
+            self.init(attributedString: s)
+        } else if let type, type != .plain {
+            guard let s = NSAttributedString._read(data, type) else { throw CocoaError(.fileReadCorruptFile) }
+            self.init(attributedString: s)
+        } else if type == nil, let s = [DocumentType.rtf, .officeOpenXML, .openDocument, .docFormat].lazy.compactMap({ NSAttributedString._read(data, $0) }).first {
             self.init(attributedString: s)
         } else {
             guard let s = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
@@ -421,7 +427,10 @@ extension NSAttributedString {
     public convenience init?(rtfd data: Data, documentAttributes dict: AutoreleasingUnsafeMutablePointer<NSDictionary?>?) {
         self.init(rtf: data, documentAttributes: dict)
     }
-    public convenience init?(docFormat data: Data, documentAttributes dict: AutoreleasingUnsafeMutablePointer<NSDictionary?>?) { return nil }
+    public convenience init?(docFormat data: Data, documentAttributes dict: AutoreleasingUnsafeMutablePointer<NSDictionary?>?) {
+        guard let text = LegacyWord.text(data) else { return nil }
+        self.init(string: text)
+    }
 }
 
 extension NSMutableAttributedString {

@@ -811,6 +811,46 @@ final class HookedTextView: NSTextView {
 }
 
 final class TextKitTests: ControlsTestCase {
+    /// A storage, manager and container of an app's own, to measure text.
+    func testLayoutWithoutATextView() throws {
+        let storage = NSTextStorage(), lm = NSLayoutManager()
+        let tc = NSTextContainer(size: CGSize(width: 1e7, height: 1e7))
+        tc.lineFragmentPadding = 0
+        lm.addTextContainer(tc)
+        storage.addLayoutManager(lm)
+        XCTAssertEqual(lm.usedRect(for: tc).size, .zero)
+
+        let font = NSFont.systemFont(ofSize: 13)
+        storage.setAttributedString(NSAttributedString(string: "one two three four\nfive", attributes: [.font: font]))
+        let natural = ("one two three four" as NSString).size(withAttributes: [.font: font])
+        XCTAssertEqual(lm.usedRect(for: tc).width, natural.width, accuracy: 0.5)
+        XCTAssertEqual(lm.usedRect(for: tc).height, natural.height * 2, accuracy: 0.5)
+
+        // Narrower: wrapped after a word, each line a fragment.
+        let two = ("one two" as NSString).size(withAttributes: [.font: font]).width
+        tc.size = CGSize(width: two + 1, height: 1e7)
+        var lines: [String] = []
+        lm.enumerateLineFragments(forGlyphRange: lm.glyphRange(for: tc)) { _, used, _, range, _ in
+            lines.append((storage.string as NSString).substring(with: range))
+            XCTAssertLessThanOrEqual(used.width, two + 1)
+        }
+        XCTAssertEqual(lines.first, "one two ")
+        XCTAssertEqual(lines.last, "five")
+        XCTAssertEqual(lines.joined(), storage.string)
+        XCTAssertEqual(lm.boundingRect(forGlyphRange: NSRange(location: 0, length: 7), in: tc).maxX, two, accuracy: 0.5)
+        XCTAssertEqual(lm.glyphIndex(for: CGPoint(x: 1, y: lm.usedRect(for: tc).maxY - 2), in: tc), 19)
+
+        // A word longer than the line is split; every character is on some line.
+        storage.setAttributedString(NSAttributedString(string: String(repeating: "w👍🏽", count: 20), attributes: [.font: font]))
+        var covered = 0
+        lm.enumerateLineFragments(forGlyphRange: lm.glyphRange(for: tc)) { _, _, _, range, _ in
+            XCTAssertEqual(range.location, covered)
+            XCTAssertEqual((storage.string as NSString).rangeOfComposedCharacterSequence(at: range.location).location, range.location)
+            covered = NSMaxRange(range)
+        }
+        XCTAssertEqual(covered, storage.length)
+    }
+
     func testLayoutDelegateGlyphsAndSpacingReachTheView() {
         let storage = NSTextStorage()
         let lm = NSLayoutManager()

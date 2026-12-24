@@ -12,6 +12,7 @@ final class SymbolArtTests: XCTestCase {
         XCTAssertEqual(SymbolArt.resolve("folder.fill.badge.plus"), .init(base: "folder.badge.plus", fill: true))
         XCTAssertEqual(SymbolArt.resolve("icloud.slash"), .init(base: "icloud", slash: true))
         XCTAssertEqual(SymbolArt.resolve("circle.fill"), .init(base: "circle", fill: true))
+        XCTAssertEqual(SymbolArt.resolve("checkmark.shield.fill"), .init(base: "checkmark", fill: true, enclosure: .shield))
         XCTAssertNil(SymbolArt.resolve("no.such.symbol"))
     }
 

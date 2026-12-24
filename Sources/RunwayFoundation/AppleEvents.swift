@@ -118,6 +118,7 @@ open class NSAppleEventManager: NSObject, @unchecked Sendable {
                                  _ handler: @escaping (NSAppleEventDescriptor, NSAppleEventDescriptor) -> Void) {
         lock.withLock { handlers[key(c, i)] = handler }
     }
+    public func _hasEventHandler(forEventClass c: AEEventClass, andEventID i: AEEventID) -> Bool { lock.withLock { handlers[key(c, i)] != nil } }
     open func removeEventHandler(forEventClass eventClass: AEEventClass, andEventID eventID: AEEventID) {
         lock.withLock { handlers[key(eventClass, eventID)] = nil }
     }

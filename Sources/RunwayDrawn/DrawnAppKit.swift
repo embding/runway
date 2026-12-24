@@ -259,6 +259,7 @@ enum MenuText {
 
 @MainActor final class DrawnTray {
     var native: OpaquePointer?
+    var icon: StatusItemSpec.Icon?
     let menu: @MainActor () -> [MenuItemSpec]
     let activate: @MainActor () -> Void
     init(menu: @escaping @MainActor () -> [MenuItemSpec], activate: @escaping @MainActor () -> Void) {
@@ -696,6 +697,7 @@ extension DrawnBackend: AppKitBackend {
         guard let n = rw_tray_create(tip.isEmpty ? (ProcessInfo.processInfo.processName) : tip, Unmanaged.passUnretained(t).toOpaque()) else { return nil }
         t.native = n
         trays.append(t)
+        setIcon(t, spec)
         if !spec.visible { rw_tray_update(n, tip, 0) }
         return t
     }
@@ -703,6 +705,12 @@ extension DrawnBackend: AppKitBackend {
         guard let t = item as? DrawnTray, let n = t.native else { return }
         let tip = spec.tooltip ?? spec.title
         rw_tray_update(n, tip.isEmpty ? ProcessInfo.processInfo.processName : tip, spec.visible ? 1 : 0)
+        setIcon(t, spec)
+    }
+    private func setIcon(_ t: DrawnTray, _ spec: StatusItemSpec) {
+        guard let n = t.native, t.icon != spec.icon else { return }
+        t.icon = spec.icon
+        if let icon = spec.icon { rw_tray_set_icon(n, icon.pixels(onDark: colorScheme == .dark), Int32(icon.size)) } else { rw_tray_set_icon(n, nil, 0) }
     }
     public func removeStatusItem(_ item: AnyObject) {
         guard let t = item as? DrawnTray else { return }

@@ -26,6 +26,12 @@ void runway_canvas_set_pass_through(GtkWidget *canvas, int pass);
 /// picking (its children are asked first). Replaces any earlier function.
 int runway_widget_is_canvas(GtkWidget *w);
 /* A label's first and last baselines from its top at a width (-1: natural); 0 if not a label. */
+/* `first`..`last`: the characters of the run that are on the line. */
+typedef struct { int line, run, first, last; double x, y, width, height, baseline; } runway_run_rect;
+/* Where each run (ending at the byte offsets in `ends`) sits on each line of a layout; returns how many. */
+int runway_layout_run_rects(PangoLayout *layout, const int *ends, int runs, int line_limit, runway_run_rect *out, int max);
+/* The same for a label at a width (-1: natural). */
+int runway_label_run_rects(GtkWidget *w, int width, const int *ends, int runs, runway_run_rect *out, int max);
 int runway_label_baselines(GtkWidget *w, int width, double *first, double *last);
 typedef gboolean (*RunwayContainsFunc)(double x, double y, void *data);
 void runway_canvas_set_contains(GtkWidget *canvas, RunwayContainsFunc fn, void *data, GDestroyNotify notify);
@@ -41,6 +47,29 @@ void runway_canvas_set_resize_callback(GtkWidget *canvas, RunwayResizeFunc fn, v
 void runway_canvas_set_clip(GtkWidget *canvas, gboolean clip);
 /// Filters the content behind a placed widget inside its rounded frame.
 void runway_widget_set_backdrop_blur(GtkWidget *child, float radius, float corner_radius);
+/// How a placed widget and everything in it is drawn (SwiftUI's shadow,
+/// clipShape, scaleEffect, blur…); NULL: plainly.
+typedef struct {
+    float opacity, blur;
+    int has_matrix;
+    float matrix[6];
+    int has_color;
+    float color[9], color_offset;
+    GskShadow shadow;
+    int clips;
+    /// A rounded rectangle (x, y, w, h), or a path (owned once set).
+    float clip[4], clip_radius;
+    GskPath *clip_path;
+} RunwayEffect;
+void runway_widget_set_effect(GtkWidget *child, const RunwayEffect *effect);
+/// Where an animation shows a placed widget; NULL: where it is.
+typedef struct { float opacity; float matrix[6]; } RunwayPresentation;
+void runway_widget_set_presentation(GtkWidget *child, const RunwayPresentation *presentation);
+/// A path from operations: 0 move, 1 line, 2 quad, 3 cubic (each followed
+/// by its points), 4 close.
+/// The desktop's "enable animations" setting.
+int runway_animations_enabled(void);
+GskPath *runway_path_from_ops(const float *ops, int count);
 
 /// Signal helpers: GTK's g_signal_connect is a macro Swift can't import.
 gulong runway_connect(gpointer instance, const char *signal, GCallback cb, gpointer data);

@@ -119,6 +119,8 @@ struct rw_window {
     float alpha = 1;
     rw_color paintColor = {0, 0, 0, 1};
     float offsetX = 0, offsetY = 0;
+    /// Transforms of the groups being drawn, each including those outside it.
+    std::vector<D2D1_MATRIX_3X2_F> groups;
     int clipDepth = 0;
     std::vector<char> clipKinds;           // 0 rect, 1 layer (path)
     unsigned generation = 0;               // bumps when the render target is recreated

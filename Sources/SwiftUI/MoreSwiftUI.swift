@@ -20,13 +20,6 @@ public struct RectangleCornerRadii: Equatable, Sendable {
     }
 }
 
-extension UnevenRoundedRectangle {
-    public init(cornerRadii: RectangleCornerRadii, style: RoundedCornerStyle = .continuous) {
-        self.init(topLeadingRadius: cornerRadii.topLeading, bottomLeadingRadius: cornerRadii.bottomLeading,
-                  bottomTrailingRadius: cornerRadii.bottomTrailing, topTrailingRadius: cornerRadii.topTrailing, style: style)
-    }
-}
-
 extension Shape where Self == UnevenRoundedRectangle {
     public static func rect(cornerRadii: RectangleCornerRadii, style: RoundedCornerStyle = .continuous) -> UnevenRoundedRectangle {
         UnevenRoundedRectangle(cornerRadii: cornerRadii, style: style)
@@ -138,8 +131,6 @@ extension View {
     public func onDragSessionUpdated(_ onUpdate: @escaping (DragSession) -> Void) -> some View { self }
     public func onDropSessionUpdated(_ onUpdate: @escaping (DropSession) -> Void) -> some View { self }
     public func dragPreviewsFormation(_ formation: Any) -> some View { self }
-    /// Adjusts the transaction of changes below (changes aren't animated here).
-    public func transaction(_ transform: @escaping (inout Transaction) -> Void) -> some View { self }
     public func transaction<V: Equatable>(value: V, _ transform: @escaping (inout Transaction) -> Void) -> some View { self }
 }
 

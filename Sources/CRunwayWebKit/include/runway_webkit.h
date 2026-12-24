@@ -20,6 +20,11 @@ void *rw_webview_new(void *ucm, int javascript, int developer_extras);
 
 typedef void (*rw_js_cb)(void *ctx, const char *json, const char *error);
 void rw_evaluate(void *view, const char *script, rw_js_cb cb, void *ctx);
+/// Runs a function body (which may `await`) in a script world (NULL: the page's); its result once settled.
+void rw_call_async(void *view, const char *body, const char *world, rw_js_cb cb, void *ctx);
+/// The visible page as RGBA8 (premultiplied), or an error.
+typedef void (*rw_snapshot_cb)(void *ctx, const unsigned char *rgba, int width, int height, const char *error);
+void rw_snapshot(void *view, rw_snapshot_cb cb, void *ctx);
 
 enum { RW_LOAD_STARTED = 0, RW_LOAD_REDIRECTED = 1, RW_LOAD_COMMITTED = 2, RW_LOAD_FINISHED = 3, RW_LOAD_FAILED = 4 };
 typedef void (*rw_load_cb)(void *ctx, int event, const char *uri, const char *error, int code);

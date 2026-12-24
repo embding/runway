@@ -33,6 +33,8 @@ typedef void (*RunwayStatusFunc)(int index, void *user_data);   // index -1: act
 RunwayStatusItem *runway_status_item_new(const char *id, const char *title, const char *icon_name, const char *tooltip,
                                          RunwayStatusFunc fn, void *user_data);
 void runway_status_item_set(RunwayStatusItem *item, const char *title, const char *icon_name, const char *tooltip, gboolean visible);
+/// The item's own icon, as square RGBA pixels (NULL: only the named one).
+void runway_status_item_set_pixels(RunwayStatusItem *item, const unsigned char *rgba, int size);
 void runway_status_item_set_menu(RunwayStatusItem *item, const char *const *titles, const int *kinds,
                                  const gboolean *enabled, const gboolean *checked, int count);
 void runway_status_item_free(RunwayStatusItem *item);

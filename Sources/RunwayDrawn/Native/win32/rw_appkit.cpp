@@ -1237,6 +1237,8 @@ struct rw_tray {
     UINT id = 0;
     void *ctx = nullptr;
     bool added = false;
+    HICON icon = nullptr;
+    std::string tooltip;
 };
 static std::vector<rw_tray *> trays;
 
@@ -1247,7 +1249,7 @@ static void trayData(rw_tray *t, NOTIFYICONDATAW &d, const char *tooltip) {
     d.uID = t->id;
     d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     d.uCallbackMessage = rwTrayMessageId;
-    d.hIcon = LoadIconW(rwG.instance, MAKEINTRESOURCEW(1));
+    d.hIcon = t->icon ? t->icon : LoadIconW(rwG.instance, MAKEINTRESOURCEW(1));
     if (!d.hIcon) d.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
     std::wstring tip = rwWiden(tooltip);
     wcsncpy(d.szTip, tip.c_str(), 127);
@@ -1258,6 +1260,7 @@ extern "C" rw_tray *rw_tray_create(const char *tooltip, void *ctx) {
     rw_tray *t = new rw_tray();
     t->id = next++;
     t->ctx = ctx;
+    t->tooltip = tooltip ? tooltip : "";
     NOTIFYICONDATAW d;
     trayData(t, d, tooltip);
     t->added = Shell_NotifyIconW(NIM_ADD, &d) != FALSE;
@@ -1268,11 +1271,58 @@ extern "C" rw_tray *rw_tray_create(const char *tooltip, void *ctx) {
 
 extern "C" void rw_tray_update(rw_tray *t, const char *tooltip, int visible) {
     if (!t) return;
+    t->tooltip = tooltip ? tooltip : "";
     NOTIFYICONDATAW d;
     trayData(t, d, tooltip);
     if (visible && !t->added) t->added = Shell_NotifyIconW(NIM_ADD, &d) != FALSE;
     else if (!visible && t->added) { Shell_NotifyIconW(NIM_DELETE, &d); t->added = false; }
     else if (t->added) Shell_NotifyIconW(NIM_MODIFY, &d);
+}
+
+extern "C" void rw_tray_set_icon(rw_tray *t, const unsigned char *rgba, int size) {
+    if (!t) return;
+    HICON old = t->icon;
+    t->icon = nullptr;
+    if (rgba && size > 0) {
+        BITMAPV5HEADER h = {};
+        h.bV5Size = sizeof h;
+        h.bV5Width = size;
+        h.bV5Height = -size;
+        h.bV5Planes = 1;
+        h.bV5BitCount = 32;
+        h.bV5Compression = BI_BITFIELDS;
+        h.bV5RedMask = 0x00FF0000;
+        h.bV5GreenMask = 0x0000FF00;
+        h.bV5BlueMask = 0x000000FF;
+        h.bV5AlphaMask = 0xFF000000;
+        void *bits = nullptr;
+        HDC dc = GetDC(nullptr);
+        HBITMAP colour = CreateDIBSection(dc, (BITMAPINFO *)&h, DIB_RGB_COLORS, &bits, nullptr, 0);
+        ReleaseDC(nullptr, dc);
+        HBITMAP mask = CreateBitmap(size, size, 1, 1, nullptr);
+        if (colour && mask && bits) {
+            unsigned char *p = (unsigned char *)bits;
+            for (int i = 0; i < size * size; i++) {
+                p[i * 4] = rgba[i * 4 + 2];
+                p[i * 4 + 1] = rgba[i * 4 + 1];
+                p[i * 4 + 2] = rgba[i * 4];
+                p[i * 4 + 3] = rgba[i * 4 + 3];
+            }
+            ICONINFO info = {};
+            info.fIcon = TRUE;
+            info.hbmColor = colour;
+            info.hbmMask = mask;
+            t->icon = CreateIconIndirect(&info);
+        }
+        if (colour) DeleteObject(colour);
+        if (mask) DeleteObject(mask);
+    }
+    if (t->added) {
+        NOTIFYICONDATAW d;
+        trayData(t, d, t->tooltip.c_str());
+        Shell_NotifyIconW(NIM_MODIFY, &d);
+    }
+    if (old) DestroyIcon(old);
 }
 
 extern "C" void rw_tray_destroy(rw_tray *t) {
@@ -1283,6 +1333,7 @@ extern "C" void rw_tray_destroy(rw_tray *t) {
         Shell_NotifyIconW(NIM_DELETE, &d);
     }
     for (size_t i = 0; i < trays.size(); i++) if (trays[i] == t) { trays.erase(trays.begin() + (long)i); break; }
+    if (t->icon) DestroyIcon(t->icon);
     delete t;
 }
 

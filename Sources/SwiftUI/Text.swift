@@ -4,13 +4,25 @@ import Foundation
 @_spi(Runway) import UIKit
 import RunwayCore
 
-public struct LocalizedStringKey: Hashable, Sendable, ExpressibleByStringInterpolation {
+public struct LocalizedStringKey: Hashable, @unchecked Sendable, ExpressibleByStringInterpolation {
+    /// The key as plain text.
     let string: String
-    public init(_ value: String) { string = value }
-    public init(stringLiteral value: String) { string = value }
-    public init(stringInterpolation: StringInterpolation) { string = stringInterpolation.output }
+    /// With interpolated Text: the string with a marker where each goes.
+    let marked: String
+    let texts: [(marker: String, text: Text)]
+    public init(_ value: String) { string = value; marked = value; texts = [] }
+    public init(stringLiteral value: String) { self.init(value) }
+    public init(stringInterpolation: StringInterpolation) {
+        string = stringInterpolation.output; marked = stringInterpolation.marked; texts = stringInterpolation.texts
+    }
+    public static func == (a: Self, b: Self) -> Bool { a.string == b.string && a.texts.map(\.text) == b.texts.map(\.text) }
+    public func hash(into h: inout Hasher) { h.combine(string) }
 
     public struct StringInterpolation: StringInterpolationProtocol {
+        var texts: [(marker: String, text: Text)] = []
+        /// The output's pieces between interpolated texts, with their markers.
+        private var flushed = "", pending = 0
+        var marked: String { flushed + output.dropFirst(pending) }
         var output = ""
         public init(literalCapacity: Int, interpolationCount: Int) { output.reserveCapacity(literalCapacity) }
         public mutating func appendLiteral(_ literal: String) { output += literal }
@@ -22,7 +34,14 @@ public struct LocalizedStringKey: Hashable, Sendable, ExpressibleByStringInterpo
         public mutating func appendInterpolation<T: BinaryInteger>(_ value: T, specifier: String) {
             output += String(format: specifier, Int(value))
         }
-        public mutating func appendInterpolation(_ text: Text) { output += text.plainText }
+        public mutating func appendInterpolation(_ text: Text) {
+            let marker = "\u{FFFC}\(texts.count)\u{FFFC}"
+            flushed = marked + marker
+            output += text.plainText
+            pending = output.count
+            texts.append((marker, text))
+        }
+        public mutating func appendInterpolation(_ image: Image) { appendInterpolation(Text(image)) }
         public mutating func appendInterpolation<F: FormatStyle>(_ value: F.FormatInput, format: F) where F.FormatOutput == String {
             output += format.format(value)
         }
@@ -134,6 +153,13 @@ public struct Font: Hashable, Sendable {
         UIKitRuntime.registeredFont(named: name, size: size) ?? FontSpec(size: size, family: name)
     }
 
+    /// An AppKit font.
+    public init(_ font: NSFont) { self.init(font.spec) }
+    /// A Core Text font.
+    @_disfavoredOverload public init(_ font: CTFont) {
+        self.init(FontSpec(size: font.size, weight: FontWeightValue(rawValue: max(1, min(9, font.weight / 100)) * 100) ?? .regular, italic: font.italic, family: font.family))
+    }
+
     func resolved(in environment: EnvironmentValues) -> FontSpec {
         guard environment._mobilePreview else { return spec }
         var resolved = spec
@@ -184,6 +210,16 @@ public struct Text: View, PrimitiveView, Equatable {
         var timer: IntervalTimer?
         var background: Color?
         var link: URL?
+        var kerning: CGFloat?
+        var image: Image?
+        var baselineOffset: CGFloat?
+        var attributes: [ObjectIdentifier: any TextAttribute] = [:]
+        static func == (a: Segment, b: Segment) -> Bool {
+            a.string == b.string && a.font == b.font && a.color == b.color && a.weight == b.weight && a.italic == b.italic
+                && a.monoDigit == b.monoDigit && a.underline == b.underline && a.strikethrough == b.strikethrough && a.tracking == b.tracking
+                && a.timer == b.timer && a.background == b.background && a.link == b.link && a.kerning == b.kerning
+                && a.baselineOffset == b.baselineOffset && a.image == b.image && a.attributes.keys == b.attributes.keys
+        }
 
         func content(at date: Date) -> String { timer?.text(at: date) ?? string }
     }
@@ -211,6 +247,20 @@ public struct Text: View, PrimitiveView, Equatable {
     }
 
     public init(_ key: LocalizedStringKey, tableName: String? = nil, bundle: Bundle? = nil, comment: StaticString? = nil) {
+        guard key.texts.isEmpty else {
+            // Interpolated Text keeps its own styling, between the literal's.
+            var out: [Segment] = []
+            var rest = key.marked[...]
+            for (marker, text) in key.texts {
+                guard let r = rest.range(of: marker) else { continue }
+                if r.lowerBound > rest.startIndex { out += Text.markdown(String(rest[..<r.lowerBound])) }
+                out += text.segments
+                rest = rest[r.upperBound...]
+            }
+            if !rest.isEmpty || out.isEmpty { out += Text.markdown(String(rest)) }
+            segments = out
+            return
+        }
         segments = Text.markdown(Text.localized(key.string, table: tableName, bundle: bundle))
     }
     /// The key's translation from the bundle's strings tables (the key itself when there is none).
@@ -317,7 +367,7 @@ public struct Text: View, PrimitiveView, Equatable {
     public func monospaced(_ active: Bool = true) -> Text { active ? map { $0.font = ($0.font ?? .body).monospaced() } : self }
     public func underline(_ active: Bool = true, color: Color? = nil) -> Text { map { $0.underline = active } }
     public func strikethrough(_ active: Bool = true, color: Color? = nil) -> Text { map { $0.strikethrough = active } }
-    public func kerning(_ k: CGFloat) -> Text { self }
+    public func kerning(_ k: CGFloat) -> Text { map { $0.kerning = k } }
     public func tracking(_ t: CGFloat) -> Text { map { $0.tracking = t } }
     public func baselineOffset(_ o: CGFloat) -> Text { self }
     public func textCase(_ c: Case?) -> Text {
@@ -345,7 +395,7 @@ public struct Text: View, PrimitiveView, Equatable {
             }
             let linkColor = s.link != nil && s.color == nil ? (env._tint ?? Color.accentColor).resolve(env) : nil
             return TextRun(string: string, font: f, color: linkColor ?? color, underline: s.underline,
-                           strikethrough: s.strikethrough, tracking: s.tracking ?? env._textTracking,
+                           strikethrough: s.strikethrough, tracking: s.tracking ?? s.kerning ?? env._textTracking,
                            background: s.background?.resolve(env), link: s.link?.absoluteString)
         }
         let align: TextAlignmentValue = switch env.multilineTextAlignment {
@@ -365,6 +415,7 @@ public struct Text: View, PrimitiveView, Equatable {
     }
 
     func resolve(in ctx: ResolveContext) -> [LayoutNode] {
+        if segments.contains(where: { $0.image != nil }) { return resolveWithImages(in: ctx) }
         let now = Date()
         if !ctx.dryRun {
             let timers = segments.compactMap(\.timer).filter { $0.pauseTime == nil && now < $0.interval.upperBound }
@@ -378,6 +429,13 @@ public struct Text: View, PrimitiveView, Equatable {
                 }
             }
         }
+        if let renderer = ctx.env._textRenderer, let w = ctx.widget(.text, "measured"), let canvas = ctx.widget(.canvas) {
+            var p = WidgetProps()
+            let styled = styled(ctx.env, at: now)
+            p.text = styled
+            ctx.host.backend.update(w, props: p, events: WidgetEvents())
+            return [RenderedTextNode(measuring: w, canvas: canvas, backend: ctx.host.backend, text: self, styled: styled, env: ctx.env, renderer: renderer)]
+        }
         let w = ctx.widget(.text)
         if let w {
             var p = WidgetProps()
@@ -387,6 +445,27 @@ public struct Text: View, PrimitiveView, Equatable {
             ctx.host.backend.update(w, props: p, events: WidgetEvents())
         }
         return [WidgetNode(w, backend: ctx.host.backend, text: plainText(at: now))]
+    }
+}
+
+extension Text {
+    /// Images in a line: text and images side by side on the baseline.
+    fileprivate func resolveWithImages(in ctx: ResolveContext) -> [LayoutNode] {
+        var pieces: [AnyView] = []
+        var run: [Segment] = []
+        func flush() { if !run.isEmpty { pieces.append(AnyView(Text(segments: run))); run = [] } }
+        for s in segments {
+            guard let image = s.image else { run.append(s); continue }
+            flush()
+            var view = AnyView(image)
+            if let f = s.font { view = AnyView(view.font(f)) }
+            if let w = s.weight { view = AnyView(view.fontWeight(w)) }
+            if let c = s.color { view = AnyView(view.foregroundColor(c)) }
+            pieces.append(view)
+        }
+        flush()
+        if pieces.count == 1 { return ctx.resolve(pieces[0], "image") }
+        return ctx.resolve(HStack(alignment: .center, spacing: 0) { ForEach(pieces.indices, id: \.self) { pieces[$0] } }, "images")
     }
 }
 
@@ -419,7 +498,12 @@ extension View {
 }
 
 extension Text {
-    public init(_ image: Image) { segments = [Segment(string: "")] }
+    /// A symbol or picture in a line of text.
+    public init(_ image: Image) {
+        var s = Segment(string: "\u{FFFC}")
+        s.image = image
+        segments = [s]
+    }
 }
 
 

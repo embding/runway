@@ -60,13 +60,23 @@ public struct TupleView<each Content: View>: View, PrimitiveView {
     func resolve(in ctx: ResolveContext) -> [LayoutNode] {
         var out: [LayoutNode] = []
         var i = 0
+        // A control's label of several views: a title, then its details.
+        let isLabel = ctx.env[LabelPartsKey.self]
+        let first = isLabel ? ctx.with { $0[LabelPartsKey.self] = false } : ctx
+        let rest = isLabel ? first.with { env in
+            env._foreground = AnyShapeStyle(HierarchicalShapeStyle.secondary)
+            env.font = .subheadline
+        } : ctx
         for child in repeat each content {
-            out += ctx.resolve(child, "\(i)")
+            out += (i == 0 ? first : rest).resolve(child, "\(i)")
             i += 1
         }
         return out
     }
 }
+
+/// Set while a control resolves its label (`ResolveContext.label(_:)`).
+struct LabelPartsKey: EnvironmentKey { static let defaultValue = false }
 
 public struct _ConditionalContent<TrueContent: View, FalseContent: View>: View, PrimitiveView {
     public typealias Body = Never

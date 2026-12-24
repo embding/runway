@@ -400,7 +400,6 @@ public final class CGContext {
     public func setAllowsFontSubpixelPositioning(_ v: Bool) {}
     public func setFillColorSpace(_ space: CGColorSpace) {}
     public func setStrokeColorSpace(_ space: CGColorSpace) {}
-    public func drawPDFPage(_ page: CGPDFPage) {}
     public func clip(to rect: CGRect, mask: CGImage) { clip(to: rect) }
     public func resetClip() {}
 

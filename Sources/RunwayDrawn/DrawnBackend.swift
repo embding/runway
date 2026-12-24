@@ -275,6 +275,17 @@ public typealias Win32Backend = DrawnBackend
         return (CGFloat(lines[0]), CGFloat(lines[n - 1]))
     }
 
+    public func textRunRects(_ widget: NativeWidget, width: CGFloat?) -> [TextRunRect] {
+        let w = widget as! DrawnWidget
+        guard w.kind == .text, let p = w.label.pointer else { return [] }
+        var out = [rw_run_rect](repeating: rw_run_rect(), count: (w.props.text?.runs.count ?? 0) * 4 + 256)
+        let n = rw_text_run_rects(p, Double(width ?? 0), &out, Int32(out.count))
+        return out.prefix(Int(n)).map {
+            TextRunRect(line: Int($0.line), run: Int($0.run), rect: CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height), baseline: $0.baseline,
+                        range: Int($0.first)..<Int($0.last))
+        }
+    }
+
     public func contentInsets(_ widget: NativeWidget) -> EdgeInsetsValue {
         let w = widget as! DrawnWidget
         guard w.kind == .button else { return .zero }
@@ -311,6 +322,24 @@ public typealias Win32Backend = DrawnBackend
             scroll.scrollOffset = CGPoint(x: min(scroll.scrollOffset.x, m.x), y: min(scroll.scrollOffset.y, m.y))
         }
         c.invalidate()
+    }
+
+    public var animates: Bool { ProcessInfo.processInfo.environment["RUNWAY_ANIMATIONS"] != "0" }
+
+    public func setEffect(_ widget: NativeWidget, _ effect: VisualEffect) {
+        let w = widget as! DrawnWidget
+        guard w.effect != effect else { return }
+        w.clipPath = effect.clip.map { PathBox($0.elements) }
+        w.effect = effect
+        w.invalidate()
+    }
+
+    public func setPresentation(_ widget: NativeWidget, _ presentation: WidgetPresentation) {
+        let w = widget as! DrawnWidget
+        guard w.presentation != presentation else { return }
+        w.presentation = presentation
+        if !presentation.interactive { w.hitTestable = false }
+        w.invalidate()
     }
 
     public func destroy(_ widget: NativeWidget) {

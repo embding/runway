@@ -131,11 +131,12 @@ open class NSMenu: NSObject {
     }
 
     /// For backends that report KeyPress only.
-    func performKeyEquivalent(_ key: KeyPress) -> Bool {
+    @_spi(Runway) public func performKeyEquivalent(_ key: KeyPress) -> Bool {
         var f: NSEvent.ModifierFlags = []
         if key.command { f.insert(.command) }
         if key.shift { f.insert(.shift) }
         if key.option { f.insert(.option) }
+        if key.control { f.insert(.control) }
         let e = NSEvent(type: .keyDown, location: .zero, modifierFlags: f, timestamp: 0, window: NSApp.keyWindow,
                         characters: key.key, charactersIgnoringModifiers: key.key.count == 1 ? key.key : "")
         return performKeyEquivalent(with: e)
@@ -234,6 +235,11 @@ open class NSMenuItem: NSObject, NSValidatedUserInterfaceItem, NSUserInterfaceIt
     public required init(coder: NSCoder) {
         title = ""; keyEquivalent = ""; id = NSMenuItem.nextID; NSMenuItem.nextID += 1
         super.init()
+    }
+    /// Runway: a separator, for initializers that have to delegate.
+    @_spi(Runway) public convenience init(separatorFor: Void) {
+        self.init(title: "", action: nil, keyEquivalent: "")
+        isSeparatorItem = true
     }
     open func awakeFromNib() {}
     public static func separator() -> NSMenuItem {
@@ -367,11 +373,21 @@ open class NSMenuItem: NSObject, NSValidatedUserInterfaceItem, NSUserInterfaceIt
 
 /// The main menu shown as each window's menu bar (GTK has no global menu
 /// bar): rebuilt when the menu tree changes, validated when it opens.
-@MainActor enum MenuBar {
+@_spi(Runway) @MainActor public enum MenuBar {
     private static var model: MenuModel?
     private static var rebuildScheduled = false
     private static var windows: [WeakWindow] = []
     private struct WeakWindow { weak var window: NSWindow? }
+    /// SwiftUI scenes' windows, which have no NSWindow.
+    private static var sceneWindows: [WeakNative] = []
+    private struct WeakNative { weak var window: (any NativeWindow)? }
+
+    /// Shows the main menu in a SwiftUI scene's window.
+    public static func install(on window: NativeWindow) {
+        sceneWindows.removeAll { $0.window == nil }
+        sceneWindows.append(WeakNative(window: window))
+        rebuild()
+    }
 
     static func mainMenuChanged() { rebuild() }
 
@@ -423,6 +439,7 @@ open class NSMenuItem: NSObject, NSValidatedUserInterfaceItem, NSUserInterfaceIt
         model = m
         windows.removeAll { $0.window == nil }
         for w in windows.compactMap(\.window) { install(m, on: w) }
+        for w in sceneWindows.compactMap(\.window) { (Runway.backend as? ViewSystemBackend)?.setMenuBar(barNodes(m), in: w, callbacks: callbacks()) }
     }
 
     private static func install(_ m: MenuModel, on w: NSWindow) {
@@ -432,7 +449,7 @@ open class NSMenuItem: NSObject, NSValidatedUserInterfaceItem, NSUserInterfaceIt
 
     /// Gives a newly shown titled window the menu bar.
     static func install(on w: NSWindow) {
-        guard w.styleMask.contains(.titled), !w.isSheet, !w.isModal, NSApp.mainMenu != nil else { return }
+        guard w.styleMask.contains(.titled), w.styleMask.isDisjoint(with: [.utilityWindow, .nonactivatingPanel]), !w.isSheet, !w.isModal, NSApp.mainMenu != nil else { return }
         if !windows.contains(where: { $0.window === w }) { windows.append(WeakWindow(window: w)) }
         if let main = NSApp.mainMenu, model == nil || model?.root !== main {
             building = true

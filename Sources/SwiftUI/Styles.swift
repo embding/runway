@@ -20,7 +20,27 @@ public protocol ToggleStyle {
     typealias Configuration = ToggleStyleConfiguration
     var _kind: _StyleToken { get }
 }
-public protocol PrimitiveButtonStyle { var _kind: _StyleToken { get } }
+/// A button's look and behaviour: a built-in style, or `makeBody` making the
+/// control and calling `configuration.trigger()`.
+public protocol PrimitiveButtonStyle {
+    associatedtype Body: View
+    @ViewBuilder @MainActor @preconcurrency func makeBody(configuration: Configuration) -> Body
+    typealias Configuration = PrimitiveButtonStyleConfiguration
+    var _kind: _StyleToken { get }
+}
+extension PrimitiveButtonStyle { public var _kind: _StyleToken { _StyleToken(name: "custom") } }
+
+public struct PrimitiveButtonStyleConfiguration {
+    public typealias Label = ButtonStyleConfiguration.Label
+    public let role: ButtonRole?
+    public let label: Label
+    let action: @MainActor () -> Void
+    @MainActor @preconcurrency public func trigger() { action() }
+}
+
+struct AnyPrimitiveButtonStyle {
+    let make: @MainActor (PrimitiveButtonStyleConfiguration) -> AnyView
+}
 public protocol TextFieldStyle { var _kind: _StyleToken { get } }
 public protocol FormStyle { var _kind: _StyleToken { get } }
 public protocol LabelStyle {
@@ -124,6 +144,7 @@ public struct _Style: PickerStyle, ToggleStyle, PrimitiveButtonStyle, TextFieldS
     public func makeBody(configuration: ToggleStyleConfiguration) -> Never { fatalError("built-in style") }
     public func makeBody(configuration: LabelStyleConfiguration) -> Never { fatalError("built-in style") }
     public func makeBody(configuration: ProgressViewStyleConfiguration) -> Never { fatalError("built-in style") }
+    public func makeBody(configuration: PrimitiveButtonStyleConfiguration) -> Never { fatalError("built-in style") }
     public func makeBody(configuration: MenuStyleConfiguration) -> Never { fatalError("built-in style") }
     public func makeBody(configuration: GroupBoxStyleConfiguration) -> Never { fatalError("built-in style") }
 }
@@ -206,6 +227,7 @@ extension ProgressViewStyle where Self == _Style {
     public static var circular: _Style { _Style("circular") }
 }
 extension MenuStyle where Self == _Style {
+    public static var borderedButton: _Style { _Style("borderedButton") }
     public static var automatic: _Style { _Style("automatic") }
     public static var button: _Style { _Style("button") }
     public static var borderlessButton: _Style { _Style("borderless") }
@@ -298,6 +320,7 @@ extension View {
         return environment { $0._toggleStyle = k; $0._customToggleStyle = nil }
     }
     public func buttonStyle<S: PrimitiveButtonStyle>(_ s: S) -> some View {
+        let custom = s._kind.name == "custom" ? AnyPrimitiveButtonStyle(make: { AnyView(s.makeBody(configuration: $0)) }) : nil
         let k: ButtonStyleKind = switch s._kind.name {
         case "bordered": .bordered
         case "borderedProminent": .borderedProminent
@@ -308,10 +331,17 @@ extension View {
         case "accessoryBar": .accessoryBar
         default: .automatic
         }
-        return environment { $0._buttonStyle = k; $0._customButtonStyle = nil }
+        return environment {
+            $0._customPrimitiveStyle = custom
+            if custom == nil { $0._buttonStyle = k }
+            $0._customButtonStyle = nil
+        }
     }
     public func buttonStyle<S: ButtonStyle>(_ s: S) -> some View {
-        environment { $0._customButtonStyle = AnyButtonStyle(make: { AnyView(s.makeBody(configuration: $0)) }) }
+        environment {
+            $0._customButtonStyle = AnyButtonStyle(make: { AnyView(s.makeBody(configuration: $0)) })
+            $0._customPrimitiveStyle = nil
+        }
     }
     public func textFieldStyle<S: TextFieldStyle>(_ s: S) -> some View {
         let k: TextFieldStyleKind = switch s._kind.name {
@@ -342,7 +372,7 @@ extension View {
         let k: ProgressStyleKind = s._kind.name == "linear" ? .linear : s._kind.name == "circular" ? .circular : .automatic
         return environment { $0._progressStyle = k }
     }
-    public func menuStyle<S: MenuStyle>(_ s: S) -> some View { self }
+    public func menuStyle<S: MenuStyle>(_ s: S) -> some View { environment { $0[MenuStyleKey.self] = (s as? _Style)?._kind.name ?? "" } }
     public func listStyle<S: ListStyle>(_ s: S) -> some View {
         environment { $0._insetGroupedListStyle = (s as? _Style)?._kind.name == "insetGrouped" }
     }
@@ -353,7 +383,7 @@ extension View {
     public func controlGroupStyle<S: ControlGroupStyle>(_ s: S) -> some View { self }
     public func indexViewStyle<S: IndexViewStyle>(_ s: S) -> some View { self }
     public func buttonBorderShape(_ shape: ButtonBorderShape) -> some View { environment { $0[ButtonBorderShapeKey.self] = shape } }
-    public func menuIndicator(_ visibility: Visibility) -> some View { self }
+    public func menuIndicator(_ visibility: Visibility) -> some View { environment { $0[MenuIndicatorKey.self] = visibility } }
 }
 
 public struct ButtonBorderShape: Sendable {
