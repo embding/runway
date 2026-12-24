@@ -851,6 +851,20 @@ final class TextKitTests: ControlsTestCase {
         XCTAssertEqual(covered, storage.length)
     }
 
+    /// A container that doesn't follow its view still wraps the text, at its own width.
+    func testAContainersOwnWidthReachesTheView() {
+        let tv = NSTextView()
+        tv.textContainerInset = NSSize(width: 2, height: 0)
+        tv.textContainer?.lineFragmentPadding = 0
+        tv.textContainer?.widthTracksTextView = false
+        tv.drawsBackground = false
+        tv.frame = CGRect(x: 0, y: 0, width: 300, height: 90)
+        XCTAssertEqual(HeadlessBackend.record(tv.native).textConfig.insets.trailing, 2, "no width yet: the view's")
+        tv.textContainer?.containerSize = NSSize(width: 200, height: 1e7)
+        XCTAssertEqual(HeadlessBackend.record(tv.native).textConfig.insets.trailing, 98)
+        XCTAssertFalse(HeadlessBackend.record(tv.native).textConfig.drawsBackground)
+    }
+
     func testLayoutDelegateGlyphsAndSpacingReachTheView() {
         let storage = NSTextStorage()
         let lm = NSLayoutManager()

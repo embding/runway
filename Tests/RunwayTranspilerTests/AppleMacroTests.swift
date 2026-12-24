@@ -31,6 +31,19 @@ final class AppleMacroTests: XCTestCase {
         XCTAssertTrue(out.contains("import RunwayObjC"), out)
     }
 
+    /// Darwin's `stat` has other fields than the Windows C library's.
+    func testFileStatusIsDarwins() {
+        let out = t("""
+        import Darwin
+        func size(_ path: String) -> Int64 {
+            var st = stat()
+            guard Darwin.lstat(path, &st) == 0, stat(path, &st) == 0 else { return 0 }
+            return Int64(st.st_size)
+        }
+        """)
+        assertContains(out, "var st = RunwayFoundation.stat()", "RunwayFoundation.lstat(path, &st)", ", stat(path, &st)")
+    }
+
     func testPreviewMacroIsBlankedKeepingLines() {
         let out = t("""
         import SwiftUI

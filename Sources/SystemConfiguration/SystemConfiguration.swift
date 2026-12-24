@@ -11,6 +11,8 @@ import RunwayNet
 import Glibc
 #elseif os(Windows)
 import WinSDK
+// Winsock's, which RunwayFoundation's Darwin-shaped one would hide.
+public typealias sockaddr = WinSDK.sockaddr
 #endif
 
 
@@ -69,7 +71,7 @@ public final class SCNetworkReachability: @unchecked Sendable {
     var info: UnsafeMutableRawPointer?
     var queue: DispatchQueue?
     var runLoop: CFRunLoop?
-    var token: UUID?
+    var token: Foundation.UUID?
     var lastFlags: SCNetworkReachabilityFlags?
     init(_ t: Target) { target = t }
 
@@ -124,7 +126,8 @@ public func SCNetworkReachabilityCreateWithName(_ allocator: CFAllocator?, _ nod
 
 public func SCNetworkReachabilityCreateWithAddress(_ allocator: CFAllocator?, _ address: UnsafePointer<sockaddr>) -> SCNetworkReachability? {
     var local = false
-    if Int32(address.pointee.sa_family) == Int32(AF_INET) {
+    if address.pointee.sa_family == 2 {
+        // 2 is AF_INET everywhere.
         let a = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
         #if os(Windows)
         let b = UInt32(a.S_un.S_addr).bigEndian
@@ -290,7 +293,7 @@ public final class SCDynamicStore: @unchecked Sendable {
     let callout: SCDynamicStoreCallBack?
     let info: UnsafeMutableRawPointer?
     var keys: [String] = []
-    var token: UUID?
+    var token: Foundation.UUID?
     var queue: DispatchQueue?
     init(_ c: SCDynamicStoreCallBack?, _ i: UnsafeMutableRawPointer?) { callout = c; info = i }
     deinit { if let token { NetMonitor.shared.remove(token) } }

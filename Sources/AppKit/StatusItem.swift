@@ -152,7 +152,7 @@ open class NSStatusItem: NSObject {
         } else if let n = native {
             ak.updateStatusItem(n, spec)
         }
-        if native == nil { StatusItemStrip.shared.setNeedsUpdate() }
+        if native == nil { StatusItemStrip.shared.setNeedsUpdate() } else { StatusItemStrip.shared.clickForEnvironment() }
     }
 
     func removeNative() {
@@ -246,14 +246,21 @@ open class NSStatusBarButton: NSButton {
         }
         window?.setContentSize(CGSize(width: width, height: height))
         window?.orderFront(nil)
-        // RUNWAY_STATUS_ITEM_CLICK=n: click the nth item shortly after it
-        // appears (screenshots and checks of menu-bar apps, whose windows
-        // open from their status item).
-        if !clickedForEnvironment, let n = ProcessInfo.processInfo.environment["RUNWAY_STATUS_ITEM_CLICK"].flatMap(Int.init), items.indices.contains(n) {
-            clickedForEnvironment = true
-            let item = items[n]
-            let view = self.view(for: item)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { item.clicked(in: view) } }
+        clickForEnvironment()
+    }
+
+    /// RUNWAY_STATUS_ITEM_CLICK=n: click the nth item shortly after it
+    /// appears, in the tray or here (screenshots and checks of menu-bar
+    /// apps, whose windows open from their status item).
+    func clickForEnvironment() {
+        guard !clickedForEnvironment, let n = ProcessInfo.processInfo.environment["RUNWAY_STATUS_ITEM_CLICK"].flatMap(Int.init) else { return }
+        clickedForEnvironment = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            MainActor.assumeIsolated {
+                let items = NSStatusBar.system.items.filter(\.isVisible)
+                guard items.indices.contains(n) else { return }
+                items[n].clicked(in: items[n].isShownInTray ? items[n].button ?? NSView() : self.view(for: items[n]))
+            }
         }
     }
     private var clickedForEnvironment = false
