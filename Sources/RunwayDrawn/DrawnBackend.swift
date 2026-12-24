@@ -39,6 +39,8 @@ public typealias Win32Backend = DrawnBackend
 
     var windows: [DrawnWindow] = []
     var trays: [DrawnTray] = []
+    /// Owns the menus that belong to no window; never shown.
+    var menuOwner: DrawnWindow?
     /// The scheme AppKit asked for (nil: the system's).
     var preferredScheme: ColorSchemeValue?
     private var queue: [@MainActor () -> Void] = []
@@ -52,6 +54,11 @@ public typealias Win32Backend = DrawnBackend
         Self.withCStrings(files) { paths, n in
             Self.withCStrings(aliases) { names, _ in rw_register_fonts(paths, n, names, Int32(BundledFonts.aliases.count)) }
         }
+        #if os(Windows)
+        // The app's name in menus, titles and file names: "Air", not "Air.exe".
+        let process = ProcessInfo.processInfo
+        if process.processName.lowercased().hasSuffix(".exe") { process.processName = String(process.processName.dropLast(4)) }
+        #endif
         let info = Bundle.main.infoDictionary
         rw_set_app_name(info?["CFBundleDisplayName"] as? String ?? info?["CFBundleName"] as? String ?? ProcessInfo.processInfo.processName)
         _ = rw_init(eventCallback)

@@ -68,7 +68,8 @@ public enum RunwayTranspiler {
     static func mightNeedWork(_ s: String) -> Bool {
         let needles = ["@objc", "#selector", "dynamic", "@IB", "@NSManaged", "#keyPath", "os(macOS)", "os(OSX)", "macCatalyst",
                        "observe(", "Timer(", "#Preview", "ApplicationDelegateAdaptor", "@Model", "@Entry", "removeObserver", "observeValue", "validate", "?(", "class ", "override", "required", "Darwin.", "ProcessInfo()", "@convention", "subscript(", "]?[", "forKey:",
-                       "/Developer/CommandLineTools/usr/bin/", "/Contents/Developer/"]
+                       "/Developer/CommandLineTools/usr/bin/", "/Contents/Developer/",
+                       ".urls(for:", "NSSearchPathForDirectoriesInDomains", "stat()"]
         return needles.contains { s.contains($0) } || usesRuntimeAPI(s) || importsSubmodule(s)
     }
 

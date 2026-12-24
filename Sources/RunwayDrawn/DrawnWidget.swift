@@ -277,6 +277,13 @@ final class PathBox {
     var edit: NativeHandle?
     weak var editWindow: DrawnWindow?
     var editFocused = false
+    /// A text control whose text the window draws for now: it's covered.
+    var standsIn = false
+    /// The part of a text view its native control takes, beside labels drawn
+    /// over it (relative to its frame); nil: all of it.
+    var nativeRoom: CGRect?
+    /// Its frame in the window at the last painting.
+    var paintedFrame: CGRect?
     var editText = ""
 
     var wantsFocus = false
@@ -363,6 +370,21 @@ final class PathBox {
             p = q.parent
         }
         return f
+    }
+
+    var isTextControl: Bool {
+        switch kind {
+        case .textField, .textEditor: true
+        default: edit != nil
+        }
+    }
+
+    /// Puts the caret in this text control, once it's placed if it isn't.
+    func focusTextControl() {
+        if !standsIn, let r = rich { rw_rich_focus(r.pointer) } else if !standsIn, let e = edit { rw_edit_focus(e.pointer, 0) } else {
+            wantsFocus = true
+            invalidate()
+        }
     }
 
     /// Keeps the offset within the document once the view or the document

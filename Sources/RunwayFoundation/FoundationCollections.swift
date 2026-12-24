@@ -387,11 +387,38 @@ open class ListFormatter: Formatter, @unchecked Sendable {
     open override func string(for obj: Any?) -> String? { (obj as? [Any]).flatMap(string(from:)) }
 }
 
+// MARK: Directories
+
+/// As Foundation's, with the user's directories a Mac always has: apps take
+/// the first one unchecked. ~/Library and what's in it stand in a "Library"
+/// folder beside the app support files.
+public func NSSearchPathForDirectoriesInDomains(_ directory: FileManager.SearchPathDirectory, _ domainMask: FileManager.SearchPathDomainMask,
+                                                _ expandTilde: Bool) -> [String] {
+    let found = Foundation.NSSearchPathForDirectoriesInDomains(directory, domainMask, expandTilde)
+    guard found.isEmpty, domainMask.contains(.userDomainMask),
+          let support = Foundation.NSSearchPathForDirectoriesInDomains(.applicationSupportDirectory, .userDomainMask, expandTilde).first else { return found }
+    func inside(_ parts: String...) -> [String] { [parts.reduce(support) { ($0 as NSString).appendingPathComponent($1) }] }
+    switch directory {
+    case .libraryDirectory, .allLibrariesDirectory: return inside("Library")
+    case .preferencePanesDirectory: return inside("Library", "PreferencePanes")
+    case .applicationScriptsDirectory: return inside("Library", "Application Scripts")
+    case .applicationDirectory, .allApplicationsDirectory: return inside("applications")
+    default: return found
+    }
+}
+
+extension FileManager {
+    /// `urls(for:in:)` in apps' sources.
+    public func darwinURLs(for directory: SearchPathDirectory, in domainMask: SearchPathDomainMask) -> [URL] {
+        RunwayFoundation.NSSearchPathForDirectoriesInDomains(directory, domainMask, true).map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+}
+
 // MARK: URL
 
 extension URL {
     private static func directory(_ d: FileManager.SearchPathDirectory) -> URL {
-        FileManager.default.urls(for: d, in: .userDomainMask).first ?? URL(fileURLWithPath: NSHomeDirectory())
+        FileManager.default.darwinURLs(for: d, in: .userDomainMask).first ?? URL(fileURLWithPath: NSHomeDirectory())
     }
     public static var documentsDirectory: URL { directory(.documentDirectory) }
     public static var downloadsDirectory: URL { directory(.downloadsDirectory) }

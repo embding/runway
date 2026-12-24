@@ -135,6 +135,9 @@ let defaultSpacing: CGFloat = 8
 /// A node in the layout tree, rebuilt every render (widgets persist).
 @preconcurrency @MainActor public class LayoutNode {
     var layoutPriority: Double = 0
+    /// Which siblings it's drawn over (`.zIndex(_:)`): a view's own, or what
+    /// the view a modifier wraps has. Stacks don't pass on their children's.
+    var zIndex: Double { guideChild?.zIndex ?? (children.count == 1 ? children[0].zIndex : 0) }
     /// For Picker options: the value from `.tag(_:)`.
     var tag: AnyHashable?
     var tagValue: Any?
@@ -396,6 +399,7 @@ final class StackNode: LayoutNode {
         self.spacing = spacing
         self.items = children
     }
+    override var zIndex: Double { 0 }
     /// Children line up on guide values (text baselines, custom guides,
     /// alignmentGuide), not just fractions of their sizes.
     private var alignsByGuides: Bool { crossGuide.kind != .fraction || items.contains { $0.hasGuides } }
@@ -553,7 +557,8 @@ final class StackNode: LayoutNode {
     }
 
     override func place(_ rect: CGRect, _ sink: PlacementSink) {
-        for (child, frame) in zip(items, frames(in: rect)) { child.place(frame, sink) }
+        let frames = frames(in: rect)
+        for i in items.drawingOrder { items[i].place(frames[i], sink) }
     }
 }
 
@@ -561,14 +566,15 @@ final class ZStackNode: LayoutNode {
     let alignment: Alignment
     let items: [LayoutNode]
     init(alignment: Alignment, children: [LayoutNode]) { self.alignment = alignment; self.items = children }
+    override var zIndex: Double { 0 }
     override var children: [LayoutNode] { items }
     override func sizeThatFits(_ p: ProposedSize) -> CGSize {
         let sizes = items.map { $0.size(p) }
         return CGSize(width: sizes.map(\.width).max() ?? 0, height: sizes.map(\.height).max() ?? 0)
     }
     override func place(_ rect: CGRect, _ sink: PlacementSink) {
-        for c in items {
-            let s = c.size(ProposedSize(width: rect.width, height: rect.height))
+        for i in items.drawingOrder {
+            let c = items[i], s = c.size(ProposedSize(width: rect.width, height: rect.height))
             c.place(CGRect(origin: alignment.origin(of: c, size: s, in: rect), size: s), sink)
         }
     }
@@ -804,6 +810,38 @@ final class DrawingRotationNode: LayoutNode {
         sink.drawingTransform = rotation.transform(in: rect).concatenating(previous)
         defer { sink.drawingTransform = previous }
         child.place(rect, sink)
+    }
+}
+
+/// A drawing-order wrapper (`.zIndex(_:)`).
+final class ZIndexNode: LayoutNode {
+    let child: LayoutNode
+    private let value: Double
+    init(_ child: LayoutNode, _ value: Double) {
+        self.child = child
+        self.value = value
+        super.init()
+        layoutPriority = child.layoutPriority
+        tag = child.tag
+        tagValue = child.tagValue
+    }
+    override var zIndex: Double { value }
+    override var guideChild: LayoutNode? { child }
+    override var children: [LayoutNode] { [child] }
+    override var textContent: String? { child.textContent }
+    override var menuItem: MenuItemSpec? { child.menuItem }
+    override var isSpacer: Bool { child.isSpacer }
+    override var isEmptyLayout: Bool { child.isEmptyLayout }
+    override func sizeThatFits(_ p: ProposedSize) -> CGSize { child.size(p) }
+    override func place(_ rect: CGRect, _ sink: PlacementSink) { child.place(rect, sink) }
+}
+
+extension [LayoutNode] {
+    /// The indices back to front: by zIndex, in order where it's the same.
+    @MainActor var drawingOrder: [Int] {
+        let z = map(\.zIndex)
+        guard z.contains(where: { $0 != z[0] }) else { return Array<Int>(indices) }
+        return indices.sorted { z[$0] != z[$1] ? z[$0] < z[$1] : $0 < $1 }
     }
 }
 

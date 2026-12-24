@@ -546,6 +546,16 @@ final class Rewriter: SyntaxVisitor {
            node.arguments.isEmpty, node.trailingClosure == nil {
             replace(callee, "RunwayFoundation.stat", runtime: false)
         }
+        // urls(for: .libraryDirectory, in:) and its C cousin: Runway's, which
+        // have the directories only a Mac has.
+        if let m = node.calledExpression.as(MemberAccessExprSyntax.self), m.declName.baseName.text == "urls", labels == ["for", "in"],
+           let d = node.arguments.first?.expression.as(MemberAccessExprSyntax.self)?.declName.baseName.text,
+           d.hasSuffix("Directory") || d.hasSuffix("Directories") {
+            replace(m.declName, "darwinURLs", runtime: false)
+        }
+        if let callee = node.calledExpression.as(DeclReferenceExprSyntax.self), callee.baseName.text == "NSSearchPathForDirectoriesInDomains" {
+            replace(callee, "RunwayFoundation.NSSearchPathForDirectoriesInDomains", runtime: false)
+        }
         // x?.optionalRequirement?(args)  →  RunwayObjC.ifResponds(x, Selector("…"))?.optionalRequirement(args)
         if let chain = node.calledExpression.as(OptionalChainingExprSyntax.self),
            let member = chain.expression.as(MemberAccessExprSyntax.self), let base = member.base,

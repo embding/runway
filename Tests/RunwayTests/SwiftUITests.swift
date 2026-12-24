@@ -42,6 +42,17 @@ final class SwiftUITests: XCTestCase {
         XCTAssertEqual(shapes[1].frame, CGRect(x: 175, y: 150, width: 50, height: 30))
     }
 
+    /// Back to front by zIndex; places in the stack stay the same.
+    func testZIndexOrdersDrawingNotLayout() {
+        let (_, root) = render(VStack(spacing: 0) {
+            Color.red.frame(width: 100, height: 20).zIndex(1)
+            Color.blue.frame(width: 50, height: 30)
+            VStack(spacing: 0) { Color.green.frame(width: 30, height: 10).zIndex(5) }
+        })
+        XCTAssertEqual(widgets(root, .canvas).map(\.frame.width), [50, 30, 100])
+        XCTAssertEqual(widgets(root, .canvas).map(\.frame.minY), [140, 170, 120])
+    }
+
     func testHStackSpacerPushesApart() {
         let (_, root) = render(HStack {
             Color.red.frame(width: 40, height: 10)
