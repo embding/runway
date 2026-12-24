@@ -131,6 +131,15 @@ public func keyed<V>(_ base: [String: V]?, _ key: String) -> V? { base?[key] }
 public func keyed<V>(_ base: [AnyHashable: V]?, _ key: String) -> V? { base?[key] }
 public func keyed(_ base: NSDictionary?, _ key: String) -> Any? { base?[key] }
 
+/// A type with a string subscript of its own, such as an app's JSON value.
+public protocol StringSubscriptable {
+    associatedtype StringSubscriptValue
+    subscript(_ key: String) -> StringSubscriptValue { get }
+}
+public func keyed<T: StringSubscriptable, V>(_ base: T?, _ key: String) -> V? where T.StringSubscriptValue == V? { base.flatMap { $0[key] } }
+@_disfavoredOverload
+public func keyed<T: StringSubscriptable>(_ base: T?, _ key: String) -> T.StringSubscriptValue? { base.map { $0[key] } }
+
 /// The same on an `AnyObject` (Objective-C's `objectForKeyedSubscript:`):
 /// the value under `key` when the object is a dictionary.
 public func keyed(_ base: AnyObject?, _ key: String) -> Any? {

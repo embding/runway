@@ -157,12 +157,12 @@ let defaultSpacing: CGFloat = 8
     private var moreSizes: [(ProposedSize, CGSize)] = []
 
     /// The scope whose body is being resolved while nodes are made.
-    static var buildingScope: Scope?
+    static var buildingScope: _ViewScope?
     /// The scope that made this node. Nodes outlive a render when their
     /// scope is reused; when something inside changes size without the
     /// scope running again, the scope's epoch moves on and its nodes
     /// measure afresh.
-    private weak var owner: Scope? = LayoutNode.buildingScope
+    private weak var owner: _ViewScope? = LayoutNode.buildingScope
     private lazy var cacheEpoch = owner?.layoutEpoch ?? 0
 
     func clearSizeCache() {
@@ -356,7 +356,13 @@ final class WidgetNode: LayoutNode {
 final class SpacerNode: LayoutNode {
     let minLength: CGFloat?
     let axis: Axis?
-    init(minLength: CGFloat?, axis: Axis?) { self.minLength = minLength; self.axis = axis }
+    init(minLength: CGFloat?, axis: Axis?) {
+        self.minLength = minLength
+        self.axis = axis
+        super.init()
+        // Everything else gets its room first, a view of a lowered priority too.
+        layoutPriority = -.infinity
+    }
     override var isSpacer: Bool { true }
     override func sizeThatFits(_ p: ProposedSize) -> CGSize {
         let m = minLength ?? defaultSpacing

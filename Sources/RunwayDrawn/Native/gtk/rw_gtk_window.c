@@ -550,6 +550,12 @@ void rw_window_show(rw_window *w) {
     }
 }
 
+void rw_window_set_minimized(rw_window *w, int minimized) {
+    if (!w || w->popup) return;
+    if (minimized) gtk_window_minimize(GTK_WINDOW(w->window));
+    else { gtk_window_unminimize(GTK_WINDOW(w->window)); gtk_window_present(GTK_WINDOW(w->window)); }
+}
+
 void rw_window_show_inactive(rw_window *w) {
     if (!w) return;
     if (w->popup) gtk_popover_popup(GTK_POPOVER(w->window));

@@ -99,7 +99,8 @@ let package = Package(
         .target(name: "NaturalLanguage"),
         .target(name: "ServiceManagement", dependencies: ["RunwayFoundation"]),
         .target(name: "Security", dependencies: ["RunwayFoundation"]),
-        .target(name: "CryptoKit"),
+        .target(name: "CRunwayCrypto", cSettings: [.unsafeFlags(["-O2"])], linkerSettings: [.linkedLibrary("bcrypt", .when(platforms: [.windows]))]),
+        .target(name: "CryptoKit", dependencies: ["CRunwayCrypto"]),
         // Umbrella and platform modules with Apple's names.
         .target(name: "Cocoa", dependencies: ["AppKit"]),
         .target(name: "Darwin"),
@@ -361,6 +362,8 @@ let corpusFrameworks: [(name: String, dependencies: [Target.Dependency])] = [
     ("CoreAudio", ["CoreMedia", "RunwayFoundation"]),
     ("AudioToolbox", ["CoreAudio", "RunwayFoundation"]),
     ("System", []),
+    // PDF documents: text and boxes in Swift, pages drawn by the platform (Sources/CoreGraphics/PDF.swift).
+    ("PDFKit", ["AppKit", "CoreGraphics"]),
 ]
 // Spelled out (tools read the product list from this file).
 package.products += [
@@ -378,10 +381,14 @@ package.products += [
     .library(name: "CoreAudio", targets: ["CoreAudio"]),
     .library(name: "AudioToolbox", targets: ["AudioToolbox"]),
     .library(name: "System", targets: ["System"]),
+    .library(name: "PDFKit", targets: ["PDFKit"]),
+    .library(name: "SQLite3", targets: ["SQLite3"]),
 ]
+// SQLite itself, compiled in (see runway_sqlite.c); optimized in debug builds too.
+package.targets.append(.target(name: "SQLite3", exclude: ["amalgamation"], cSettings: [.unsafeFlags(["-O2", "-w"])]))
 package.targets += corpusFrameworks.map { .target(name: $0.name, dependencies: $0.dependencies) }
 package.targets += [
-    .testTarget(name: "CorpusFrameworkTests", dependencies: corpusFrameworks.map { .target(name: $0.name) } + ["SwiftUI", "RunwayFoundation", "Security", "ServiceManagement", "CoreGraphics"],
+    .testTarget(name: "CorpusFrameworkTests", dependencies: corpusFrameworks.map { .target(name: $0.name) } + ["SwiftUI", "RunwayFoundation", "Security", "ServiceManagement", "CoreGraphics", "SQLite3"],
                 path: "Tests/CorpusFrameworkTests"),
 ]
 // SwiftUI re-exports CoreTransferable (Transferable, drop destinations, ShareLink).

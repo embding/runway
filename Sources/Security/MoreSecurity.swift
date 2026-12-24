@@ -67,6 +67,15 @@ public let kSecCSDoNotValidateExecutable: UInt32 = 2
 public let kSecCSRequirementInformation: UInt32 = 4
 public let kSecCodeInfoIdentifier: CFString = "identifier"
 public let kSecCodeInfoTeamIdentifier: CFString = "teamid"
+/// The signature's flags (`SecCodeSignatureFlags`), a number.
+public let kSecCodeInfoFlags: CFString = "flags"
+public struct SecCodeSignatureFlags: OptionSet, Sendable {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let host = Self(rawValue: 0x1), adhoc = Self(rawValue: 0x2), forceHard = Self(rawValue: 0x100), forceKill = Self(rawValue: 0x200)
+    public static let forceExpiration = Self(rawValue: 0x400), restrict = Self(rawValue: 0x800), enforcement = Self(rawValue: 0x1000)
+    public static let libraryValidation = Self(rawValue: 0x2000), runtime = Self(rawValue: 0x10000), linkerSigned = Self(rawValue: 0x20000)
+}
 public let kSecCodeInfoCertificates: CFString = "certificates"
 public let kSecCodeInfoEntitlementsDict: CFString = "entitlements-dict"
 public let kSecGuestAttributePid: CFString = "pid"

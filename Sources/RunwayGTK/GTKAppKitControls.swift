@@ -974,6 +974,12 @@ extension GTKBackend: AppKitBackend {
         (window as? GtkNativeWindow)?.windowButtonFrames
     }
 
+    public func setWindowButtonsHidden(_ window: NativeWindow, _ hidden: Bool) -> Bool {
+        guard let w = window as? GtkNativeWindow else { return false }
+        w.setWindowButtonsHidden(hidden)
+        return true
+    }
+
     public func setPassesThrough(_ container: NativeWidget, _ passes: Bool) {
         guard let c = (container as? GtkBox)?.canvas else { return }
         runway_canvas_set_pass_through(c, passes ? 1 : 0)
@@ -992,6 +998,7 @@ extension GTKBackend: AppKitBackend {
             return nil
         }
         item.native = n
+        setPixels(n, spec)
         item.refreshMenu()
         return item
     }
@@ -999,7 +1006,14 @@ extension GTKBackend: AppKitBackend {
         guard let i = item as? GTKStatusItem else { return }
         let icon = spec.symbol.map { SymbolMap.iconName(for: $0) } ?? "application-x-executable-symbolic"
         runway_status_item_set(i.native, spec.title, icon, spec.tooltip, spec.visible ? 1 : 0)
+        setPixels(i.native, spec)
         i.refreshMenu()
+    }
+    /// Panels are dark on GNOME whatever the apps' colours; others follow them.
+    private func setPixels(_ item: OpaquePointer?, _ spec: StatusItemSpec) {
+        guard let icon = spec.icon else { runway_status_item_set_pixels(item, nil, 0); return }
+        let desktop = ProcessInfo.processInfo.environment["XDG_CURRENT_DESKTOP"] ?? ""
+        runway_status_item_set_pixels(item, icon.pixels(onDark: colorScheme == .dark || desktop.contains("GNOME") || desktop.contains("Unity")), Int32(icon.size))
     }
     public func removeStatusItem(_ item: AnyObject) {
         guard let i = item as? GTKStatusItem, let n = i.native else { return }

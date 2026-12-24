@@ -58,6 +58,7 @@ struct rw_window {
 
     // A drawing pass.
     cairo_t *cr;
+    GArray *groups;               // base matrices under pushed groups
     cairo_matrix_t base;          // the pass's starting matrix
     double offset_x, offset_y;
     cairo_matrix_t transform;     // set_transform's matrix (before the offset)

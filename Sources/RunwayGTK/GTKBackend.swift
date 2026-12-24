@@ -7,9 +7,14 @@
 
 #if os(Linux)
 import Foundation
+import CoreGraphics
 import CGtk
 import CRunwayGtk
 import RunwayCore
+
+private extension CGAffineTransform {
+    var floats: (Float, Float, Float, Float, Float, Float) { (Float(a), Float(b), Float(c), Float(d), Float(tx), Float(ty)) }
+}
 
 typealias GW = UnsafeMutablePointer<GtkWidget>
 
@@ -63,6 +68,7 @@ private let boolCallback: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutabl
     var events = WidgetEvents()
     var handlers: [Handler] = []
     private var clickHandler: ClickHandler?
+    private var pressHandler: ClickHandler?
     var updating = false
     var segments: [GW] = []
     var cssClasses: Set<String> = []
@@ -98,11 +104,20 @@ private let boolCallback: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutabl
         _ = runway_connect(instance, signal, unsafeBitCast(boolCallback, to: GCallback.self), Unmanaged.passUnretained(h).toOpaque())
     }
 
-    func onClick(_ f: @escaping (CGPoint, Int) -> Void) {
+    /// With `press`, told too when the button goes down and up again.
+    func onClick(press: ((Bool) -> Void)? = nil, _ f: @escaping (CGPoint, Int) -> Void) {
         let g = gtk_gesture_click_new()!
         let h = ClickHandler(f)
         clickHandler = h
         _ = runway_connect(UnsafeMutableRawPointer(g), "released", unsafeBitCast(clickCallback, to: GCallback.self), Unmanaged.passUnretained(h).toOpaque())
+        if let press {
+            let down = ClickHandler { _, _ in press(true) }
+            pressHandler = down
+            _ = runway_connect(UnsafeMutableRawPointer(g), "pressed", unsafeBitCast(clickCallback, to: GCallback.self), Unmanaged.passUnretained(down).toOpaque())
+            // Release, or the gesture given up (moved away, taken by a drag).
+            connect(UnsafeMutableRawPointer(g), "end", arity: 1) { _ in press(false) }
+            connect(UnsafeMutableRawPointer(g), "cancel", arity: 1) { _ in press(false) }
+        }
         gtk_widget_add_controller(outer, g)
     }
 
@@ -212,6 +227,16 @@ private let boolCallback: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutabl
         updateMerge()
     }
 
+    /// The app shows the window buttons in a view of its own.
+    private var buttonsHidden = false
+    func setWindowButtonsHidden(_ hidden: Bool) {
+        guard hidden != buttonsHidden else { return }
+        buttonsHidden = hidden
+        updateMerge()
+        if let rowControls { gtk_widget_set_visible(rowControls, buttonsInBand || hidden ? 0 : 1) }
+        if let floatingControls { gtk_widget_set_visible(floatingControls, buttonsInBand && !hidden ? 1 : 0) }
+    }
+
     private var contentUnderBand = false
     func setContentUnderBand(_ under: Bool) {
         guard under != contentUnderBand else { return }
@@ -230,8 +255,8 @@ private let boolCallback: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutabl
         guard let titlebar, let floatingControls else { return }
         if inBand != buttonsInBand {
             buttonsInBand = inBand
-            gtk_widget_set_visible(floatingControls, inBand ? 1 : 0)
-            if let rowControls { gtk_widget_set_visible(rowControls, inBand ? 0 : 1) }
+            gtk_widget_set_visible(floatingControls, inBand && !buttonsHidden ? 1 : 0)
+            if let rowControls { gtk_widget_set_visible(rowControls, inBand || buttonsHidden ? 0 : 1) }
             if inBand { runway_widget_add_css(titlebar, "rw-titlebar-menu-only") } else { runway_widget_remove_css(titlebar, "rw-titlebar-menu-only") }
         }
         if hideRow != rowHidden {
@@ -244,7 +269,7 @@ private let boolCallback: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutabl
 
     /// Close, minimise and zoom, in the canvas (y down), while in the band.
     var windowButtonFrames: [CGRect]? {
-        guard buttonsInBand else { return nil }
+        guard buttonsInBand, !buttonsHidden else { return nil }
         let y = ((bandHeight - Self.lightSize) / 2).rounded()
         return (0..<3).map { i in
             CGRect(x: Self.lightInset + CGFloat(i) * (Self.lightSize + Self.lightGap), y: y, width: Self.lightSize, height: Self.lightSize)
@@ -266,6 +291,10 @@ private let boolCallback: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutabl
         gtk_overlay_add_overlay(opaque(overlay), handle)
         floatingControls = handle
         return overlay
+    }
+
+    func setMinimized(_ minimized: Bool) {
+        if minimized { gtk_window_minimize(typed(window)) } else { gtk_window_unminimize(typed(window)); gtk_window_present(typed(window)) }
     }
 
     func setShowsTitle(_ shows: Bool) {
@@ -538,7 +567,7 @@ final class WorkBox {
             let b = GtkBox(kind: kind, outer: c)
             b.canvas = c
             runway_widget_set_interactive(c, 1)
-            b.onClick { [unowned b] point, clicks in
+            b.onClick(press: { [weak b] down in if let b, b.props.enabled || !down { b.events.onPress?(down) } }) { [unowned b] point, clicks in
                 // A double-tap gesture fires on the second click only.
                 guard b.props.enabled, clicks == b.props.tapCount else { return }
                 if let action = b.events.onTapLocation { action(point) }
@@ -882,6 +911,7 @@ final class WorkBox {
                 }
             }
             gtk_menu_button_set_has_frame(opaque(w), p.bordered ? 1 : 0)
+            b.setClass("rw-bare", p.hasContent && !p.bordered && !mobilePreview)
             setMenu(b, events.menu)
             if macLook || mobilePreview { runway_popovers_plain(w) }
             if mobilePreview { runway_popovers_constrain_to_window(w) }
@@ -1201,6 +1231,20 @@ final class WorkBox {
         return (CGFloat(first), CGFloat(last))
     }
 
+    public func textRunRects(_ widget: NativeWidget, width: CGFloat?) -> [TextRunRect] {
+        let b = widget as! GtkBox
+        guard b.kind == .text, let runs = b.props.text?.runs else { return [] }
+        var end: Int32 = 0
+        let ends = runs.map { end += Int32($0.string.utf8.count); return end }
+        var out = [runway_run_rect](repeating: runway_run_rect(), count: runs.count * 4 + 256)
+        let w = width.flatMap { $0.isFinite ? Int32($0.rounded(.down)) : nil } ?? -1
+        let n = runway_label_run_rects(b.outer, w, ends, Int32(ends.count), &out, Int32(out.count))
+        return out.prefix(Int(n)).map {
+            TextRunRect(line: Int($0.line), run: Int($0.run), rect: CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height), baseline: $0.baseline,
+                        range: Int($0.first)..<Int($0.last))
+        }
+    }
+
     public func measure(_ widget: NativeWidget, proposal: ProposedSize) -> CGSize {
         let b = widget as! GtkBox
         // A released widget has no GTK widget left to measure.
@@ -1384,6 +1428,74 @@ final class WorkBox {
             // Popovers (NSPopover) belong to the canvas but aren't placed children.
             if !keep.contains(raw(w)), runway_is_popover(w) == 0 { runway_canvas_remove(canvas, w) }
         }
+    }
+
+    public var animates: Bool {
+        if ProcessInfo.processInfo.environment["RUNWAY_ANIMATIONS"] == "0" { return false }
+        return runway_animations_enabled() != 0
+    }
+
+    public func setEffect(_ widget: NativeWidget, _ effect: VisualEffect) {
+        let b = widget as! GtkBox
+        guard effect != .none else { runway_widget_set_effect(b.outer, nil); return }
+        var e = RunwayEffect()
+        e.opacity = Float(effect.opacity)
+        e.blur = Float(effect.blur)
+        if !effect.transform.isIdentity {
+            e.has_matrix = 1
+            e.matrix = effect.transform.floats
+        }
+        if let (rows, offset) = effect.colorMatrix {
+            e.has_color = 1
+            withUnsafeMutableBytes(of: &e.color) { raw in
+                let v = raw.bindMemory(to: Float.self)
+                for r in 0..<3 { for c in 0..<3 { v[r * 3 + c] = Float(rows[r][c]) } }
+            }
+            e.color_offset = Float(offset)
+        }
+        if let s = effect.shadow {
+            e.shadow = GskShadow(color: GdkRGBA(red: Float(s.color.r), green: Float(s.color.g), blue: Float(s.color.b), alpha: Float(s.color.a)),
+                                 dx: Float(s.x), dy: Float(s.y), radius: Float(s.radius * 2))
+        }
+        switch effect.clip {
+        case nil: break
+        case let .rect(r)?: e.clips = 1; e.clip = (Float(r.minX), Float(r.minY), Float(r.width), Float(r.height))
+        case let .roundedRect(r, radius)?:
+            e.clips = 1
+            e.clip = (Float(r.minX), Float(r.minY), Float(r.width), Float(r.height))
+            e.clip_radius = Float(radius)
+        case let .ellipse(r)? where abs(r.width - r.height) < 0.5:
+            e.clips = 1
+            e.clip = (Float(r.minX), Float(r.minY), Float(r.width), Float(r.height))
+            e.clip_radius = Float(r.width / 2)
+        case let path?:
+            e.clips = 1
+            var ops: [Float] = []
+            func put(_ code: Float, _ points: CGPoint...) { ops.append(code); for p in points { ops += [Float(p.x), Float(p.y)] } }
+            for el in path.elements {
+                switch el {
+                case let .move(p): put(0, p)
+                case let .line(p): put(1, p)
+                case let .quad(p, c): put(2, c, p)
+                case let .curve(p, a, b): put(3, a, b, p)
+                case .close: put(4)
+                }
+            }
+            e.clip_path = runway_path_from_ops(ops, Int32(ops.count))
+        }
+        runway_widget_set_effect(b.outer, &e)
+    }
+
+    public func setPresentation(_ widget: NativeWidget, _ presentation: WidgetPresentation) {
+        let b = widget as! GtkBox
+        guard !b.destroyed else { return }
+        if presentation == .settled {
+            runway_widget_set_presentation(b.outer, nil)
+        } else {
+            var p = RunwayPresentation(opacity: Float(presentation.opacity), matrix: presentation.transform.floats)
+            runway_widget_set_presentation(b.outer, &p)
+        }
+        if !presentation.interactive { gtk_widget_set_can_target(b.outer, 0) }
     }
 
     public func destroy(_ widget: NativeWidget) {

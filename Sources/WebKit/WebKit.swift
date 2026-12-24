@@ -530,14 +530,68 @@ open class WKWebView: NSView {
     }
     open func callAsyncJavaScript(_ functionBody: String, arguments: [String: Any] = [:], in frame: WKFrameInfo?, in contentWorld: WKContentWorld,
                                   completionHandler: (@MainActor (Result<Any, Error>) -> Void)? = nil) {
-        let args = (try? JSONSerialization.data(withJSONObject: arguments)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        guard let view else {
+            completionHandler?(.failure(WKError(.webViewInvalidated, "Web views aren't available on this platform.")))
+            return
+        }
         let names = arguments.keys.sorted()
-        let script = "(async function(\(names.joined(separator: ","))) { \(functionBody) })(\(names.map { "(\(args))[\"\($0)\"]" }.joined(separator: ",")))"
-        evaluateJavaScript(script, in: frame, in: contentWorld, completionHandler: completionHandler)
+        let args = (try? JSONSerialization.data(withJSONObject: arguments)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        let body = "const __runway = \(args); return await (async function(\(names.joined(separator: ","))) { \(functionBody)\n })(\(names.map { "__runway[\"\($0)\"]" }.joined(separator: ",")));"
+        final class Call { let done: (@MainActor (Result<Any, Error>) -> Void)?; init(_ d: (@MainActor (Result<Any, Error>) -> Void)?) { done = d } }
+        rw_call_async(view, body, contentWorld.name, { ctx, json, error in
+            guard let ctx else { return }
+            let c = Unmanaged<Call>.fromOpaque(ctx).takeRetainedValue()
+            let result = json.map { String(cString: $0) }, message = error.map { String(cString: $0) }
+            MainActor.assumeIsolated {
+                if let message { c.done?(.failure(WKError(.javaScriptExceptionOccurred, message))) } else { c.done?(.success(result.flatMap(decodeJSON) ?? NSNull())) }
+            }
+        }, Unmanaged.passRetained(Call(completionHandler)).toOpaque())
+    }
+    open func callAsyncJavaScript(_ functionBody: String, arguments: [String: Any] = [:], in frame: WKFrameInfo? = nil, contentWorld: WKContentWorld) async throws -> Any? {
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<UncheckedValue, Error>) in
+            callAsyncJavaScript(functionBody, arguments: arguments, in: frame, in: contentWorld) { result in
+                switch result {
+                case .success(let v): c.resume(returning: UncheckedValue(v is NSNull ? nil : v))
+                case .failure(let e): c.resume(throwing: e)
+                }
+            }
+        }.value
     }
 
+    /// The visible page (or `rect` of it), at `snapshotWidth` points wide if given.
     open func takeSnapshot(with snapshotConfiguration: WKSnapshotConfiguration?, completionHandler: @escaping @MainActor (NSImage?, Error?) -> Void) {
-        completionHandler(nil, WKError(.unknown, "Snapshots aren't supported here yet."))
+        guard let view else { return completionHandler(nil, WKError(.webViewInvalidated, "Web views aren't available on this platform.")) }
+        final class Call {
+            let done: @MainActor (CGImage?, String?) -> Void
+            init(_ d: @escaping @MainActor (CGImage?, String?) -> Void) { done = d }
+        }
+        let rect = snapshotConfiguration?.rect ?? .null, width = snapshotConfiguration?.snapshotWidth.map { CGFloat($0.doubleValue) }
+        let bounds = self.bounds
+        let call = Call { image, message in
+            guard var image else { return completionHandler(nil, WKError(.unknown, message ?? "The page couldn't be captured.")) }
+            let scale = bounds.width > 0 ? CGFloat(image.width) / bounds.width : 1
+            var size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+            if !rect.isNull, !rect.isEmpty,
+               let part = image.cropping(to: CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale)) {
+                image = part
+                size = rect.size
+            }
+            if let width, size.width > 0 { size = CGSize(width: width, height: size.height * width / size.width) }
+            completionHandler(NSImage(cgImage: image, size: size), nil)
+        }
+        rw_snapshot(view, { ctx, rgba, w, h, error in
+            guard let ctx else { return }
+            let c = Unmanaged<Call>.fromOpaque(ctx).takeRetainedValue()
+            let pixels = rgba.map { Array(UnsafeBufferPointer(start: $0, count: Int(w) * Int(h) * 4)) }, message = error.map { String(cString: $0) }
+            MainActor.assumeIsolated { c.done(pixels.map { CGImage(width: Int(w), height: Int(h), rgba: $0) }, message) }
+        }, Unmanaged.passRetained(call).toOpaque())
+    }
+    open func takeSnapshot(configuration: WKSnapshotConfiguration?) async throws -> NSImage {
+        try await withCheckedThrowingContinuation { c in
+            takeSnapshot(with: configuration) { image, error in
+                if let image { c.resume(returning: image) } else { c.resume(throwing: error ?? WKError(.unknown, "The page couldn't be captured.")) }
+            }
+        }
     }
     open func find(_ string: String, configuration: WKFindConfiguration?, completionHandler: @escaping @MainActor (AnyObject) -> Void) {}
     open class func handlesURLScheme(_ urlScheme: String) -> Bool { ["http", "https", "file", "about", "data", "blob"].contains(urlScheme.lowercased()) }

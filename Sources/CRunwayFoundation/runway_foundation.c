@@ -83,3 +83,10 @@ int runway_cf_swift_equality_installed(void) { return installed; }
 #else
 int runway_cf_swift_equality_installed(void) { return 0; }
 #endif
+
+#if defined(__GLIBC__)
+#include <malloc.h>
+void runway_release_free_memory(void) { malloc_trim(0); }
+#else
+void runway_release_free_memory(void) {}
+#endif

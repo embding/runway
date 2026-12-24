@@ -17,7 +17,7 @@ let runwayModules: Set<String> = [
     "WidgetKit", "CloudKit", "UIKit", "ActivityKit", "BackgroundTasks",
     "CoreVideo", "CoreMedia", "AVFoundation", "AVKit", "ScreenCaptureKit", "CoreImage", "QuartzCore", "Metal", "MetalKit",
     "CoreText", "VideoToolbox", "Speech", "Vision", "WebKit",
-    "CoreTransferable", "AppIntents", "Intents", "CommonCrypto", "Compression", "CoreBluetooth", "CoreWLAN", "ScriptingBridge", "simd", "SwiftData", "Charts", "CoreAudio", "AudioToolbox", "System",
+    "CoreTransferable", "AppIntents", "Intents", "CommonCrypto", "Compression", "CoreBluetooth", "CoreWLAN", "ScriptingBridge", "simd", "SwiftData", "Charts", "CoreAudio", "AudioToolbox", "System", "PDFKit", "SQLite3",
 ]
 /// Module names that resolve to another Runway module (none today: Cocoa
 /// and Darwin are real modules).
@@ -27,6 +27,8 @@ let toolchainModules: Set<String> = [
     "XCTest", "Testing", "Swift", "_Concurrency", "Synchronization", "RegexBuilder", "Distributed",
     "Glibc", "Musl", "WinSDK", "ucrt", "CRT",
 ]
+/// Mac system libraries whose module Runway compiles in: linking the host's copy too would clash or fail.
+let runwayLibraries: Set<String> = ["sqlite3"]
 /// Why a framework isn't mapped.
 let unsupportedModules: [String: String] = [
     "AVFoundation": "media capture, playback and editing (GStreamer / Media Foundation would be the native routes)",
@@ -36,7 +38,7 @@ let unsupportedModules: [String: String] = [
     "CoreText": "text layout below AppKit", "Speech": "on-device speech recognition", "FoundationModels": "Apple's on-device LLM",
     "CoreServices": "FSEvents and Launch Services (inotify / ReadDirectoryChangesW)", "WebKit": "web views",
     "UserNotifications": "notifications", "StoreKit": "App Store", "CloudKit": "iCloud", "Combine": "Combine (use Observation)",
-    "os": "unified logging", "OSLog": "unified logging", "AppIntents": "Shortcuts", "PDFKit": "PDF views", "MapKit": "maps",
+    "os": "unified logging", "OSLog": "unified logging", "AppIntents": "Shortcuts", "MapKit": "maps",
     "Vision": "computer vision", "CoreML": "ML models", "Carbon": "legacy Mac APIs", "IOKit": "devices",
     "CoreAudio": "audio devices", "AudioToolbox": "audio", "CoreLocation": "location", "Contacts": "contacts", "EventKit": "calendars",
 ]
@@ -116,7 +118,7 @@ let providedAppKit: Set<String> = [
 ]
 
 #if os(Linux) || os(Windows)
-let implicitImports = ["FoundationNetworking"]
+let implicitImports = ["FoundationNetworking", "FoundationXML"]
 #else
 let implicitImports: [String] = []
 #endif

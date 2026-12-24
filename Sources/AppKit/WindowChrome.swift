@@ -81,30 +81,24 @@ extension NSWindow {
     /// apps measure against them, e.g. to start a bar after them). Nil
     /// while they're in a titlebar row above the content, which views
     /// can't reach.
-    func windowButtonView(_ b: ButtonType) -> NSView? {
-        guard let n = nativeWindow, let frames = Runway.appKit?.windowButtonFrames(n), frames.count == 3 else { return nil }
-        let index: Int
-        switch b {
-        case .closeButton: index = 0
-        case .miniaturizeButton: index = 1
-        case .zoomButton: index = 2
-        default: return nil
-        }
+    func placeWindowButtons() {
+        guard let n = nativeWindow, let frames = Runway.appKit?.windowButtonFrames(n), frames.count == 3 else { return }
         let s = contentSize
         let top = s.height + chromeAbove
+        let buttons = [ButtonType.closeButton, .miniaturizeButton, .zoomButton].map(standardButton)
         let host = windowButtonHost ?? {
             let h = NSView(frame: .zero)
             windowButtonHost = h
-            for _ in 0..<3 { h.addSubview(NSButton(frame: .zero)) }
+            // Not those the app has already put in a view of its own.
+            for b in buttons where b.superview == nil { h.addSubview(b) }
             return h
         }()
         // The host spans the content in window coordinates (y up); the
         // buttons sit in it where the canvas has them.
         host.frame = CGRect(x: 0, y: 0, width: s.width, height: top)
-        for (i, f) in frames.enumerated() {
-            host.subviews[i].frame = CGRect(x: f.minX, y: top - f.maxY, width: f.width, height: f.height)
+        for (b, f) in zip(buttons, frames) where b.superview === host {
+            b.frame = CGRect(x: f.minX, y: top - f.maxY, width: f.width, height: f.height)
         }
-        return host.subviews[index]
     }
 
     /// Places the band's view where the band is.

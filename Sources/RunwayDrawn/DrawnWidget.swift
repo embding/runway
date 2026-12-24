@@ -254,6 +254,11 @@ final class PathBox {
     /// Set on a window's root container.
     weak var hostWindow: DrawnWindow?
     var contentSize: CGSize = .zero
+    /// How it and its children are drawn (SwiftUI's shadow, clipShape…),
+    /// and where an animation shows it.
+    var effect = VisualEffect.none
+    var presentation = WidgetPresentation.settled
+    var clipPath: PathBox?
     /// A scroll view's document and position.
     var document: DrawnWidget?
     var scrollOffset: CGPoint = .zero

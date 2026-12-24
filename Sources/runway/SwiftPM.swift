@@ -260,7 +260,7 @@ func planSwiftPM(_ pkg: URL, scratch: URL) throws -> Plan {
                     }
                 } else if tool == "linker" {
                     switch k {
-                    case "linkedLibrary": if let a = arg as? String { linker.append(".linkedLibrary(\(lit(a))\(cond))") }
+                    case "linkedLibrary": if let a = arg as? String, !runwayLibraries.contains(a) { linker.append(".linkedLibrary(\(lit(a))\(cond))") }
                     case "unsafeFlags": if let a = arg as? [String] { linker.append(".unsafeFlags([\(a.map(lit).joined(separator: ", "))]\(cond))") }
                     default: break  // frameworks: Apple-only
                     }

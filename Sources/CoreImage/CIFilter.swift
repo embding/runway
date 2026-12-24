@@ -258,7 +258,7 @@ open class CIFilter: NSObject, @unchecked Sendable {
         "CIColorMatrix", "CIColorControls", "CIExposureAdjust", "CIColorInvert", "CIColorMonochrome", "CIPhotoEffectMono", "CISepiaTone",
         "CIGammaAdjust", "CIColorClamp", "CIMaskToAlpha", "CIGaussianBlur", "CIBoxBlur", "CIAffineTransform", "CILanczosScaleTransform", "CICrop",
         "CIConstantColorGenerator", "CILinearGradient", "CISmoothLinearGradient", "CIRadialGradient", "CIRoundedRectangleGenerator",
-        "CIRandomGenerator", "CICheckerboardGenerator", "CIVignette", "CIAffineClamp", "CISharpenLuminance", "CIUnsharpMask",
+        "CIRandomGenerator", "CICheckerboardGenerator", "CIQRCodeGenerator", "CIVignette", "CIAffineClamp", "CISharpenLuminance", "CIUnsharpMask",
     ]
 
     public init?(name: String) {
@@ -315,6 +315,7 @@ open class CIFilter: NSObject, @unchecked Sendable {
         case "CICheckerboardGenerator":
             values[kCIInputCenterKey] = CIVector(x: 150, y: 150); values["inputColor0"] = CIColor.white; values["inputColor1"] = CIColor.black
             values[kCIInputWidthKey] = 80.0; values[kCIInputSharpnessKey] = 1.0
+        case "CIQRCodeGenerator": values["inputCorrectionLevel"] = "M"
         case "CIVignette": values[kCIInputIntensityKey] = 0.0; values[kCIInputRadiusKey] = 1.0
         case "CIAffineTransform", "CIAffineClamp": values[kCIInputTransformKey] = CGAffineTransform.identity
         case "CIConstantColorGenerator": values[kCIInputColorKey] = CIColor.black
@@ -470,6 +471,17 @@ open class CIFilter: NSObject, @unchecked Sendable {
             return Filters.generator(name, extent: .infinite) { x, y in
                 let i = Int(((x - Double(c.x)) / w).rounded(.down)) + Int(((y - Double(c.y)) / w).rounded(.down))
                 return i & 1 == 0 ? c0 : c1
+            }
+        case "CIQRCodeGenerator":
+            // One pixel a module, with a light border a module wide.
+            let levels: [String: QRCode.Level] = ["L": .l, "M": .m, "Q": .q, "H": .h]
+            guard let message = values["inputMessage"] as? Data,
+                  let code = QRCode(Array(message), level: levels[(values["inputCorrectionLevel"] as? String ?? "M").uppercased()] ?? .m) else { return nil }
+            let side = code.size + 2
+            return Filters.generator(name, extent: CGRect(x: 0, y: 0, width: side, height: side)) { x, y in
+                let cx = Int(x) - 1, cy = side - 2 - Int(y)
+                let dark = (0..<code.size).contains(cx) && (0..<code.size).contains(cy) && code[cx, cy]
+                return dark ? (0, 0, 0, 1) : (1, 1, 1, 1)
             }
         case "CIVignette":
             let k = Float(double(kCIInputIntensityKey)), e = input.extent

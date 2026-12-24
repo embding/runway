@@ -265,6 +265,15 @@ private func writeStagedPackage(_ plan: Plan, into dir: URL, root: URL, dependen
             let url = dir.appendingPathComponent("_RunwayBundles/\(t.name)/Info.plist")
             ensureDir(url.deletingLastPathComponent())
             try data.write(to: url)
+            // The icon it names, for windows and `applicationIconImage`.
+            if let icon = info["CFBundleIconFile"] as? String, !icon.contains("/") {
+                let file = (icon as NSString).pathExtension.isEmpty ? icon + ".icns" : icon
+                let resources = dir.appendingPathComponent("_RunwayBundles/\(t.name)/Resources")
+                for folder in ["Resources", "", "Assets", "Support", "Packaging"] where !exists(resources.appendingPathComponent(file)) {
+                    let source = plan.root.appendingPathComponent(folder).appendingPathComponent(file)
+                    if exists(source) { ensureDir(resources); try copyItem(source, resources.appendingPathComponent(file)) }
+                }
+            }
         }
 
         if t.kind == .system {
