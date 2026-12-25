@@ -27,7 +27,7 @@ let toolchainModules: Set<String> = [
     "XCTest", "Testing", "Swift", "_Concurrency", "Synchronization", "RegexBuilder", "Distributed",
     "Glibc", "Musl", "WinSDK", "ucrt", "CRT",
 ]
-/// Mac system libraries whose module Runway compiles in: linking the host's copy too would clash or fail.
+/// Mac system libraries whose Runway module links the host's copy, which has another name on Windows.
 let runwayLibraries: Set<String> = ["sqlite3"]
 /// Why a framework isn't mapped.
 let unsupportedModules: [String: String] = [

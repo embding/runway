@@ -388,8 +388,10 @@ package.products += [
     .library(name: "PDFKit", targets: ["PDFKit"]),
     .library(name: "SQLite3", targets: ["SQLite3"]),
 ]
-// SQLite itself, compiled in (see runway_sqlite.c); optimized in debug builds too.
-package.targets.append(.target(name: "SQLite3", exclude: ["amalgamation"], cSettings: [.unsafeFlags(["-O2", "-w"])]))
+// The system's SQLite; Windows has its own copy as winsqlite3.
+package.targets.append(.target(name: "SQLite3", linkerSettings: [
+    .linkedLibrary("sqlite3", .when(platforms: [.linux])), .linkedLibrary("winsqlite3", .when(platforms: [.windows])),
+]))
 package.targets += corpusFrameworks.map { .target(name: $0.name, dependencies: $0.dependencies) }
 package.targets += [
     .testTarget(name: "CorpusFrameworkTests", dependencies: corpusFrameworks.map { .target(name: $0.name) } + ["SwiftUI", "RunwayFoundation", "Security", "ServiceManagement", "CoreGraphics", "SQLite3"],

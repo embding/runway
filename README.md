@@ -38,7 +38,7 @@ fare today.
 - On Linux, GTK 4.12+ and a few system libraries, for example on Debian or Ubuntu:
 
   ```sh
-  sudo apt install libgtk-4-dev zlib1g-dev libgdk-pixbuf-2.0-dev libglib2.0-dev \
+  sudo apt install libgtk-4-dev zlib1g-dev libgdk-pixbuf-2.0-dev libglib2.0-dev libsqlite3-dev \
     libpango1.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libwebkitgtk-6.0-dev
   ```
 

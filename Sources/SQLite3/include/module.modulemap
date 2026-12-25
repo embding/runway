@@ -1,4 +1,4 @@
 module SQLite3 {
-    header "sqlite3.h"
+    header "runway_sqlite.h"
     export *
 }
