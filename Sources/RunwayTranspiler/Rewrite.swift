@@ -540,6 +540,22 @@ final class Rewriter: SyntaxVisitor {
 
     override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
         let labels: [String?] = node.arguments.map { $0.label?.text }
+        // stat()  →  RunwayFoundation.stat(): Darwin's file status, where the
+        // C library (Windows') has one of its own with other fields.
+        if let callee = node.calledExpression.as(DeclReferenceExprSyntax.self), callee.baseName.text == "stat",
+           node.arguments.isEmpty, node.trailingClosure == nil {
+            replace(callee, "RunwayFoundation.stat", runtime: false)
+        }
+        // urls(for: .libraryDirectory, in:) and its C cousin: Runway's, which
+        // have the directories only a Mac has.
+        if let m = node.calledExpression.as(MemberAccessExprSyntax.self), m.declName.baseName.text == "urls", labels == ["for", "in"],
+           let d = node.arguments.first?.expression.as(MemberAccessExprSyntax.self)?.declName.baseName.text,
+           d.hasSuffix("Directory") || d.hasSuffix("Directories") {
+            replace(m.declName, "darwinURLs", runtime: false)
+        }
+        if let callee = node.calledExpression.as(DeclReferenceExprSyntax.self), callee.baseName.text == "NSSearchPathForDirectoriesInDomains" {
+            replace(callee, "RunwayFoundation.NSSearchPathForDirectoriesInDomains", runtime: false)
+        }
         // x?.optionalRequirement?(args)  →  RunwayObjC.ifResponds(x, Selector("…"))?.optionalRequirement(args)
         if let chain = node.calledExpression.as(OptionalChainingExprSyntax.self),
            let member = chain.expression.as(MemberAccessExprSyntax.self), let base = member.base,
@@ -638,6 +654,32 @@ final class Rewriter: SyntaxVisitor {
         add(start, start, "RunwayObjC.keyed(")
         add(inner.endPositionBeforeTrailingTrivia.utf8Offset, key.positionAfterSkippingLeadingTrivia.utf8Offset, ", ")
         add(key.endPositionBeforeTrailingTrivia.utf8Offset, node.rightSquare.endPositionBeforeTrailingTrivia.utf8Offset, ")")
+        return .visitChildren
+    }
+
+    /// A type of the app's with its own string subscript (a JSON value) says
+    /// so, for `RunwayObjC.keyed` to use it in the lookups above.
+    override func visit(_ node: SubscriptDeclSyntax) -> SyntaxVisitorContinueKind {
+        guard let c = contexts.last, c.kind != "actor", c.kind != "protocol",
+              node.genericParameterClause == nil, node.genericWhereClause == nil,
+              !node.modifiers.has("static"), !node.modifiers.has("class"),
+              !["private", "fileprivate"].contains(node.modifiers.accessLevel),
+              node.parameterClause.parameters.count == 1, let p = node.parameterClause.parameters.first,
+              p.secondName == nil || p.firstName.tokenKind == .wildcard, p.type.trimmedDescription == "String",
+              !node.returnClause.type.trimmedDescription.contains("some "),
+              !(node.accessorBlock?.trimmedDescription.contains("get async") ?? false), !(node.accessorBlock?.trimmedDescription.contains("get throws") ?? false)
+        else { return .visitChildren }
+        let type = index.resolveTypeName(c.name)
+        guard index.classFact(type) != nil || index.files.values.contains(where: { $0.nonClassTypes.contains(type) }) else { return .visitChildren }
+        // Nothing outside a private type, or a constrained extension, could say it.
+        var parent = node.parent
+        while let q = parent {
+            if let d = q.asProtocol(WithModifiersSyntax.self), !q.is(SubscriptDeclSyntax.self), d.modifiers.accessLevel == "private" { return .visitChildren }
+            if q.as(ExtensionDeclSyntax.self)?.genericWhereClause != nil { return .visitChildren }
+            parent = q.parent
+        }
+        let conformance = Generate.wrap(ifConditions(of: node), "extension \(type): RunwayObjC.StringSubscriptable {}")
+        if !tail.contains(conformance) { tail.append(conformance) }
         return .visitChildren
     }
 

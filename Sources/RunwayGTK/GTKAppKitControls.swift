@@ -679,7 +679,11 @@ extension GTKBackend: AppKitBackend {
         gtk_text_view_set_bottom_margin(o, Int32(c.insets.bottom))
         gtk_widget_set_can_focus(tv, c.selectable || c.editable ? 1 : 0)
         box(view).setClass("rw-textview-clear", !c.drawsBackground)
-        if c.drawsBackground, let bg = c.background { applyColorClass(tv, bg, property: "background-color", prefix: "rw-tvbg-") }
+        if c.drawsBackground, let bg = c.background {
+            applyColorClass(tv, bg, property: "background-color", prefix: "rw-tvbg-")
+        } else if let old = Self.appliedColor[ObjectIdentifier(s)]?.removeValue(forKey: "rw-tvbg-") {
+            runway_widget_remove_css(tv, old)
+        }
         if let caret = c.caretColor { applyColorClass(tv, caret, property: "caret-color", prefix: "rw-tvcaret-") }
         if c.insets != s.textConfig.insets {
             // A tag's margins replace the view's, so they include its insets.
@@ -974,6 +978,12 @@ extension GTKBackend: AppKitBackend {
         (window as? GtkNativeWindow)?.windowButtonFrames
     }
 
+    public func setWindowButtonsHidden(_ window: NativeWindow, _ hidden: Bool) -> Bool {
+        guard let w = window as? GtkNativeWindow else { return false }
+        w.setWindowButtonsHidden(hidden)
+        return true
+    }
+
     public func setPassesThrough(_ container: NativeWidget, _ passes: Bool) {
         guard let c = (container as? GtkBox)?.canvas else { return }
         runway_canvas_set_pass_through(c, passes ? 1 : 0)
@@ -992,6 +1002,7 @@ extension GTKBackend: AppKitBackend {
             return nil
         }
         item.native = n
+        setPixels(n, spec)
         item.refreshMenu()
         return item
     }
@@ -999,7 +1010,14 @@ extension GTKBackend: AppKitBackend {
         guard let i = item as? GTKStatusItem else { return }
         let icon = spec.symbol.map { SymbolMap.iconName(for: $0) } ?? "application-x-executable-symbolic"
         runway_status_item_set(i.native, spec.title, icon, spec.tooltip, spec.visible ? 1 : 0)
+        setPixels(i.native, spec)
         i.refreshMenu()
+    }
+    /// Panels are dark on GNOME whatever the apps' colours; others follow them.
+    private func setPixels(_ item: OpaquePointer?, _ spec: StatusItemSpec) {
+        guard let icon = spec.icon else { runway_status_item_set_pixels(item, nil, 0); return }
+        let desktop = ProcessInfo.processInfo.environment["XDG_CURRENT_DESKTOP"] ?? ""
+        runway_status_item_set_pixels(item, icon.pixels(onDark: colorScheme == .dark || desktop.contains("GNOME") || desktop.contains("Unity")), Int32(icon.size))
     }
     public func removeStatusItem(_ item: AnyObject) {
         guard let i = item as? GTKStatusItem, let n = i.native else { return }

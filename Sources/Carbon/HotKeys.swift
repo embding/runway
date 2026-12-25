@@ -422,3 +422,9 @@ final class HotKeyGrabber: @unchecked Sendable {
     func ungrab(_ key: HotKey) {}
     #endif
 }
+
+/// Whether a password field holds the keyboard for itself (Carbon's secure
+/// event input). Linux and Windows have no such mode an app can see.
+public func IsSecureEventInputEnabled() -> Bool { false }
+@discardableResult public func EnableSecureEventInput() -> OSStatus { 0 }
+@discardableResult public func DisableSecureEventInput() -> OSStatus { 0 }

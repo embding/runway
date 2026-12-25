@@ -12,11 +12,11 @@
 @_exported import Foundation
 #if os(Linux)
 import CRunwayZlib
+#endif
 // DistributedNotificationCenter: Foundation has it on the Mac, corelibs doesn't.
 @_exported import RunwayDistributedNotifications
 // On the Mac, Foundation brings Combine (ObservableObject, publishers).
 @_exported import Combine
-#endif
 
 // MARK: Core Foundation names
 

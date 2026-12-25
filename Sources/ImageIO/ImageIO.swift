@@ -1,7 +1,7 @@
-// ImageIO for Linux: image sources and destinations over GdkPixbuf (its
-// loaders read PNG, JPEG, GIF, WebP, TIFF, BMP, ICO… with EXIF orientation),
-// decoding into CoreGraphics' RGBA8 CGImage. On Windows the same API is a
-// stub that reads nothing (WIC is the native route; not implemented yet).
+// ImageIO: image sources and destinations over GdkPixbuf on Linux (its
+// loaders read PNG, JPEG, GIF, WebP, TIFF, BMP, ICO… with EXIF orientation)
+// and the Windows Imaging Component on Windows, decoding into CoreGraphics'
+// RGBA8 CGImage.
 
 @_exported import CoreGraphics
 import Foundation
@@ -9,6 +9,8 @@ import RunwayFoundation
 import UniformTypeIdentifiers
 #if os(Linux)
 import CGdkPixbuf
+#elseif os(Windows)
+import CRunwayWIC
 #endif
 
 // MARK: Keys
@@ -374,6 +376,36 @@ enum Codec {
             defer { g_free(buffer) }
             return Data(bytes: buffer, count: Int(size))
         }
+    }
+    #elseif os(Windows)
+    static func decode(_ data: Data, applyOrientation: Bool) -> CGImage? {
+        var pixels: UnsafeMutablePointer<UInt8>?
+        var w: Int32 = 0, h: Int32 = 0, alpha: Int32 = 0
+        let ok = data.withUnsafeBytes { runway_wic_decode($0.bindMemory(to: UInt8.self).baseAddress, $0.count, &pixels, &w, &h, &alpha) }
+        guard ok != 0, let pixels else { return nil }
+        defer { runway_wic_free(pixels) }
+        let rgba = [UInt8](UnsafeBufferPointer(start: pixels, count: Int(w) * Int(h) * 4))
+        let image = CGImage(width: Int(w), height: Int(h), rgba: rgba, hasAlpha: alpha != 0)
+        return applyOrientation ? upright(image, orientation(data)) : image
+    }
+
+    static func encode(_ image: CGImage, type: String, quality: Double?) -> Data? {
+        let format: runway_wic_format
+        switch type {
+        case UTType.png.identifier: format = RUNWAY_WIC_PNG
+        case UTType.jpeg.identifier: format = RUNWAY_WIC_JPEG
+        case UTType.tiff.identifier: format = RUNWAY_WIC_TIFF
+        case UTType.bmp.identifier: format = RUNWAY_WIC_BMP
+        default: return nil   // WIC writes no icons
+        }
+        var bytes: UnsafeMutablePointer<UInt8>?
+        var size = 0
+        let ok = image.pixels.withUnsafeBufferPointer {
+            runway_wic_encode($0.baseAddress, Int32(image.width), Int32(image.height), image.hasAlpha ? 1 : 0, format, quality ?? 0.9, &bytes, &size)
+        }
+        guard ok != 0, let bytes else { return nil }
+        defer { runway_wic_free(bytes) }
+        return Data(bytes: bytes, count: size)
     }
     #else
     static func decode(_ data: Data, applyOrientation: Bool) -> CGImage? { nil }

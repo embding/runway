@@ -115,6 +115,8 @@ void rw_wake_after(int ms) {
 }
 
 int rw_dark_mode(void) {
+    const char *forced = g_getenv("RUNWAY_COLOR_SCHEME");
+    if (forced && *forced) return g_ascii_strcasecmp(forced, "dark") == 0;
     GtkSettings *s = gtk_settings_get_default();
     if (!s) return 0;
     gboolean prefer = FALSE;
@@ -274,10 +276,10 @@ static gboolean key_common(rw_window *w, guint keyval, guint keycode, GdkModifie
     const char *name = gdk_keyval_name(keyval);
     ev.text = chars;
     ev.text2 = name ? name : "";
-    (void)keycode;
     if (rwg_send_event(&ev)) return TRUE;
     if (!press || is_modifier(keyval)) return FALSE;
     GtkWidget *focus = gtk_root_get_focus(GTK_ROOT(gtk_widget_get_root(w->area)));
+    if (text && rwg_edit_takes_key(focus, keyval, keycode, state)) return TRUE;
     if (text && !forwarded(keyval, state, focus)) return FALSE;
     memset(&ev, 0, sizeof ev);
     ev.type = RW_EV_KEY_DOWN;
@@ -526,6 +528,9 @@ void rw_window_set_content_size(rw_window *w, double width, double height) {
     gtk_window_set_default_size(GTK_WINDOW(w->window), (int)lround(width), (int)lround(height) + extra);
 }
 
+// Wayland tells no one where the pointer is; there's no tray here to need it.
+void rw_window_pointer(rw_window *w, double *x, double *y) { (void)w; *x = 0; *y = 0; }
+
 void rw_window_get_content_size(rw_window *w, double *width, double *height) {
     int a = gtk_widget_get_width(w->area), b = gtk_widget_get_height(w->area);
     *width = a > 0 ? a : w->width;
@@ -548,6 +553,12 @@ void rw_window_show(rw_window *w) {
         w->has_pending_position = FALSE;
         rw_window_set_position(w, w->pending_x, w->pending_y);
     }
+}
+
+void rw_window_set_minimized(rw_window *w, int minimized) {
+    if (!w || w->popup) return;
+    if (minimized) gtk_window_minimize(GTK_WINDOW(w->window));
+    else { gtk_window_unminimize(GTK_WINDOW(w->window)); gtk_window_present(GTK_WINDOW(w->window)); }
 }
 
 void rw_window_show_inactive(rw_window *w) {
@@ -1008,6 +1019,9 @@ static void menubar_pressed(GtkGestureClick *g, int n, double x, double y, gpoin
 
 void rw_window_set_menubar(rw_window *w, rw_menu *m) {
     if (!w || w->popup) return;
+    double width = 0, height = 0;
+    rw_window_get_content_size(w, &width, &height);
+    gboolean had = w->menubar != NULL;
     if (w->menubar) {
         gtk_box_remove(GTK_BOX(w->box), w->menubar);
         w->menubar = NULL;
@@ -1027,6 +1041,8 @@ void rw_window_set_menubar(rw_window *w, rw_menu *m) {
     g_signal_connect(press, "pressed", G_CALLBACK(menubar_pressed), w);
     gtk_widget_add_controller(w->menubar, GTK_EVENT_CONTROLLER(press));
     gtk_box_prepend(GTK_BOX(w->box), w->menubar);
+    // The bar goes above the content, not into its height.
+    if (!had) rw_window_set_content_size(w, width, height);
     // The bar keeps its model and actions; the wrappers can go. The root
     // stays alive (actions report through it) until the bar is replaced.
     g_object_set_data_full(G_OBJECT(w->menubar), "rw-menu", m, (GDestroyNotify)rw_menu_free);

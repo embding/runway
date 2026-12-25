@@ -518,4 +518,17 @@ final class RewriteTests: XCTestCase {
         XCTAssertEqual(lines[9], "let marker = 1")
         XCTAssertEqual(lines[7], #"    func go(_ s: Any?) { perform(Selector("go:"), with: nil, afterDelay: 1) }"#)
     }
+
+    /// A JSON type's own subscript: the lookup helper finds it through a conformance.
+    func testTypesWithAStringSubscriptAnswerKeyedLookups() {
+        let out = t("""
+        enum JSON { case null; subscript(key: String) -> JSON? { nil } }
+        struct Row { subscript(index: Int) -> Int { index }; subscript(named name: String) -> Int { 0 } }
+        private struct Hidden { subscript(key: String) -> Int { 0 } }
+        let name = json["result"]?["name"]
+        """)
+        assertContains(out, "extension JSON: RunwayObjC.StringSubscriptable {}", "RunwayObjC.keyed(json[\"result\"], \"name\")")
+        XCTAssertFalse(out.contains("extension Row:"))
+        XCTAssertFalse(out.contains("extension Hidden:"))
+    }
 }

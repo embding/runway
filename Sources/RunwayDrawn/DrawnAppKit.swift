@@ -259,6 +259,7 @@ enum MenuText {
 
 @MainActor final class DrawnTray {
     var native: OpaquePointer?
+    var icon: StatusItemSpec.Icon?
     let menu: @MainActor () -> [MenuItemSpec]
     let activate: @MainActor () -> Void
     init(menu: @escaping @MainActor () -> [MenuItemSpec], activate: @escaping @MainActor () -> Void) {
@@ -266,18 +267,24 @@ enum MenuText {
     }
     func clicked(secondary: Bool) {
         let items = menu()
-        if secondary || !items.isEmpty, let w = DrawnBackend.current?.activeWindow, let n = w.native, !items.isEmpty {
-            // At the pointer: the tray sits outside every window.
-            w.showMenu(items, at: w.screenPointer(), n)
-        } else {
-            activate()
-        }
+        if items.isEmpty || DrawnBackend.current?.showMenuAtPointer(items) != true { activate() }
     }
 }
 
-extension DrawnWindow {
-    /// The pointer in this window's coordinates, wherever it is on screen.
-    func screenPointer() -> CGPoint { mouse }
+extension DrawnBackend {
+    /// A menu that belongs to no window (the tray sits outside them all, and
+    /// a tray app may have none): owned by a window that's never shown, so
+    /// that opening it brings none of the app's to the front.
+    func showMenuAtPointer(_ items: [MenuItemSpec]) -> Bool {
+        let owner = menuOwner ?? DrawnWindow(WindowOptions(title: "", size: CGSize(width: 1, height: 1), resizable: false, modal: false),
+                                             parent: nil, backend: self)
+        menuOwner = owner
+        guard let n = owner.native, !items.isEmpty else { return false }
+        var x = 0.0, y = 0.0
+        rw_window_pointer(n, &x, &y)
+        owner.showMenu(items, at: CGPoint(x: x, y: y), n)
+        return true
+    }
 }
 
 // MARK: The view system
@@ -323,7 +330,12 @@ extension DrawnBackend: ViewSystemBackend {
     }
 
     public func popUpMenu(_ menu: [MenuNode], in window: NativeWindow, at point: CGPoint, callbacks: MenuCallbacks) {
-        guard let w = w32(window) else { return }
+        if let w = w32(window), let n = w.native { w.showMenu(menuSpecs(menu, callbacks), at: point, n) }
+    }
+
+    public func popUpMenuAtPointer(_ menu: [MenuNode], callbacks: MenuCallbacks) -> Bool { showMenuAtPointer(menuSpecs(menu, callbacks)) }
+
+    private func menuSpecs(_ menu: [MenuNode], _ callbacks: MenuCallbacks) -> [MenuItemSpec] {
         let states = Dictionary(callbacks.validate().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         func specs(_ nodes: [MenuNode]) -> [MenuItemSpec] {
             nodes.map { node in
@@ -341,7 +353,7 @@ extension DrawnBackend: ViewSystemBackend {
                 }
             }
         }
-        if let n = w.native { w.showMenu(specs(menu), at: point, n) }
+        return specs(menu)
     }
 
     public func screens() -> [ScreenSpec] {
@@ -359,7 +371,8 @@ extension DrawnBackend: ViewSystemBackend {
     public func setKeyboardFocus(_ widget: NativeWidget?, in window: NativeWindow) {
         guard let win = w32(window) else { return }
         if let w = widget as? DrawnWidget {
-            focus(w)
+            // An AppKit view's container: the text control in it takes the keyboard.
+            focus(w.children.first { $0.isTextControl } ?? w)
         } else {
             win.setFocusedContainer(nil)
             if let n = win.native { rw_window_focus(n) }
@@ -428,9 +441,9 @@ extension DrawnBackend: AppKitBackend {
         guard let win = w.window else { w.wantsFocus = true; return }
         if w.isRich {
             ensureRich(w, in: win)
-            if let r = w.rich { rw_rich_focus(r.pointer) } else { w.wantsFocus = true }
-        } else if w.edit != nil || w.kind == .textEditor || { if case .textField = w.kind { return true }; return false }() {
-            if let e = w.edit { rw_edit_focus(e.pointer, 0) } else { w.wantsFocus = true; win.invalidate() }
+            w.focusTextControl()
+        } else if w.isTextControl {
+            w.focusTextControl()
         } else if w.focusable || w.keyHandler != nil {
             win.setFocusedContainer(w)
         } else if let n = win.native {
@@ -461,6 +474,8 @@ extension DrawnBackend: AppKitBackend {
     public func setScrollOffset(_ scroll: NativeWidget, _ offset: CGPoint) {
         let w = widget(scroll)
         let m = w.maxScroll
+        // Until the document is laid out its extent is unknown: keep the request.
+        w.pendingScroll = offset.x > m.x + 0.5 || offset.y > m.y + 0.5 ? offset : nil
         let p = CGPoint(x: max(0, min(offset.x, m.x)), y: max(0, min(offset.y, m.y)))
         guard p != w.scrollOffset else { return }
         w.scrollOffset = p
@@ -696,6 +711,7 @@ extension DrawnBackend: AppKitBackend {
         guard let n = rw_tray_create(tip.isEmpty ? (ProcessInfo.processInfo.processName) : tip, Unmanaged.passUnretained(t).toOpaque()) else { return nil }
         t.native = n
         trays.append(t)
+        setIcon(t, spec)
         if !spec.visible { rw_tray_update(n, tip, 0) }
         return t
     }
@@ -703,6 +719,12 @@ extension DrawnBackend: AppKitBackend {
         guard let t = item as? DrawnTray, let n = t.native else { return }
         let tip = spec.tooltip ?? spec.title
         rw_tray_update(n, tip.isEmpty ? ProcessInfo.processInfo.processName : tip, spec.visible ? 1 : 0)
+        setIcon(t, spec)
+    }
+    private func setIcon(_ t: DrawnTray, _ spec: StatusItemSpec) {
+        guard let n = t.native, t.icon != spec.icon else { return }
+        t.icon = spec.icon
+        if let icon = spec.icon { rw_tray_set_icon(n, icon.pixels(onDark: colorScheme == .dark), Int32(icon.size)) } else { rw_tray_set_icon(n, nil, 0) }
     }
     public func removeStatusItem(_ item: AnyObject) {
         guard let t = item as? DrawnTray else { return }

@@ -76,6 +76,20 @@ public struct TextRun: Hashable, Sendable {
     }
 }
 
+/// The part of a run that's on one line of a laid-out text.
+public struct TextRunRect: Hashable, Sendable {
+    public var line: Int
+    public var run: Int
+    public var rect: CGRect
+    /// The line's baseline from the text's top.
+    public var baseline: CGFloat
+    /// The run's characters on this line (Unicode scalars); nil: all of them.
+    public var range: Range<Int>?
+    public init(line: Int, run: Int, rect: CGRect, baseline: CGFloat, range: Range<Int>? = nil) {
+        self.line = line; self.run = run; self.rect = rect; self.baseline = baseline; self.range = range
+    }
+}
+
 public struct StyledText: Hashable, Sendable {
     public var runs: [TextRun]
     public var alignment: TextAlignmentValue = .leading
@@ -237,6 +251,8 @@ public struct WidgetProps: Equatable, Sendable {
     /// widget with one, else to the window's own handler.
     public var onDrop: ((RawDragEvent) -> RawDragOperation)?
     public var onTap: (() -> Void)?
+    /// A tap area's button went down over it (true), and up or away (false).
+    public var onPress: ((Bool) -> Void)?
     public var onTapLocation: ((CGPoint) -> Void)?
     public var onToggle: ((Bool) -> Void)?
     public var onText: ((String) -> Void)?
@@ -289,6 +305,8 @@ public struct WidgetProps: Equatable, Sendable {
     /// Shows the window without making it the active one (a panel that
     /// can't become key, such as a floating formatting bar).
     func showWithoutActivating()
+    /// To the taskbar or dock, and back.
+    func setMinimized(_ minimized: Bool)
     func close()
     func center()
     /// Moves the window's outer top-left to a point on the desktop (top-left
@@ -309,6 +327,7 @@ public struct WidgetProps: Equatable, Sendable {
 
 extension NativeWindow {
     public func showWithoutActivating() { show() }
+    public func setMinimized(_ minimized: Bool) {}
     public func setPosition(_ topLeft: CGPoint) {}
     public var onMove: ((CGPoint) -> Void)? { get { nil } set {} }
 }
@@ -378,6 +397,8 @@ public enum ColorSchemeValue: Hashable, Sendable { case light, dark }
     func measure(_ widget: NativeWidget, proposal: ProposedSize) -> CGSize
     /// Text baselines from the widget's top at a width (see the default).
     func textBaselines(_ widget: NativeWidget, width: CGFloat?) -> (first: CGFloat, last: CGFloat)?
+    /// Where a text widget's runs sit on each line at a width.
+    func textRunRects(_ widget: NativeWidget, width: CGFloat?) -> [TextRunRect]
     /// The chrome a button or scroll view adds around its content.
     func contentInsets(_ widget: NativeWidget) -> EdgeInsetsValue
     /// The container children go in: the widget itself for containers and
@@ -388,6 +409,13 @@ public enum ColorSchemeValue: Hashable, Sendable { case light, dark }
     /// container asks for (a scroll view's document size).
     func setChildren(_ container: NativeWidget, _ children: [(NativeWidget, CGRect)], contentSize: CGSize)
     func destroy(_ widget: NativeWidget)
+    /// Whether changes made with an animation move over time (false: they
+    /// apply at once, as when the desktop asks for reduced motion).
+    var animates: Bool { get }
+    /// How a widget and everything in it is drawn.
+    func setEffect(_ widget: NativeWidget, _ effect: VisualEffect)
+    /// Where an animation shows a widget just now; `.settled` ends it.
+    func setPresentation(_ widget: NativeWidget, _ presentation: WidgetPresentation)
     /// A pass-through container that carries accessibility information
     /// (SwiftUI's accessibility modifiers wrap views in one), made with the
     /// role it presents: toolkits whose roles are fixed at creation use it.
@@ -415,6 +443,9 @@ extension PlatformServices {
 }
 
 extension Backend {
+    public var animates: Bool { false }
+    public func setEffect(_ widget: NativeWidget, _ effect: VisualEffect) {}
+    public func setPresentation(_ widget: NativeWidget, _ presentation: WidgetPresentation) {}
     public func makeAccessibilityContainer(role: AccessibleRole) -> NativeWidget { makeWidget(.container) }
     public func beginDrag(_ payload: DragPayload, from widget: NativeWidget, ended: @escaping (RawDragOperation) -> Void) { ended([]) }
 
@@ -422,6 +453,7 @@ extension Backend {
     /// from the widget's top) at a width; nil for widgets without text or
     /// backends that can't tell. Used for text-baseline alignment.
     public func textBaselines(_ widget: NativeWidget, width: CGFloat?) -> (first: CGFloat, last: CGFloat)? { nil }
+    public func textRunRects(_ widget: NativeWidget, width: CGFloat?) -> [TextRunRect] { [] }
 }
 
 public struct EdgeInsetsValue: Hashable, Sendable {

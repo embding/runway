@@ -70,7 +70,7 @@ private func bytes(_ data: UnsafeRawPointer?, _ len: CC_LONG) -> UnsafeRawBuffer
 @discardableResult
 private func write<D: Digest>(_ d: D, _ md: UnsafeMutablePointer<UInt8>?) -> UnsafeMutablePointer<UInt8>? {
     guard let md else { return nil }
-    for (i, b) in d.bytes.enumerated() { md[i] = b }
+    for (i, b) in d.enumerated() { md[i] = b }
     return md
 }
 

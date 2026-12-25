@@ -295,6 +295,10 @@ void rw_tray_update(rw_tray *t, const char *tooltip, int visible) {
     runway_status_item_set(t->item, tooltip ? tooltip : "", icon, tooltip ? tooltip : "", visible != 0);
 }
 
+void rw_tray_set_icon(rw_tray *t, const unsigned char *rgba, int size) {
+    if (t) runway_status_item_set_pixels(t->item, rgba, size);
+}
+
 void rw_tray_destroy(rw_tray *t) {
     if (!t) return;
     runway_status_item_free(t->item);

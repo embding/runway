@@ -108,6 +108,7 @@ enum Drag {
     func setResizable(_ resizable: Bool) { if let n = native { rw_window_set_resizable(n, resizable ? 1 : 0) } }
     func show() { if let n = native { rw_window_show(n) } }
     func showWithoutActivating() { if let n = native { rw_window_show_inactive(n) } }
+    func setMinimized(_ minimized: Bool) { if let n = native { rw_window_set_minimized(n, minimized ? 1 : 0) } }
     func center() { if let n = native { rw_window_center(n) } }
     func setPosition(_ topLeft: CGPoint) { if let n = native { rw_window_set_position(n, Double(topLeft.x), Double(topLeft.y)) } }
 
@@ -373,8 +374,8 @@ enum Drag {
     /// Which scroll bar of `w` (at window frame `f`) is under `p`.
     func scrollbarHit(_ w: DrawnWidget, _ f: CGRect, _ p: CGPoint) -> Bool? {
         let m = w.maxScroll
-        if m.y > 0.5, p.x >= f.maxX - 12, p.x <= f.maxX { return true }
-        if m.x > 0.5, p.y >= f.maxY - 12, p.y <= f.maxY { return false }
+        if m.y > 0.5, w.scrollers.vertical, p.x >= f.maxX - 12, p.x <= f.maxX { return true }
+        if m.x > 0.5, w.scrollers.horizontal, p.y >= f.maxY - 12, p.y <= f.maxY { return false }
         return nil
     }
 
@@ -382,7 +383,7 @@ enum Drag {
     func thumb(_ w: DrawnWidget, vertical: Bool) -> (CGFloat, CGFloat, CGFloat) {
         let view = vertical ? w.frame.height : w.frame.width
         let content = vertical ? w.contentSize.height : w.contentSize.width
-        let both = w.maxScroll.x > 0.5 && w.maxScroll.y > 0.5
+        let both = w.maxScroll.x > 0.5 && w.maxScroll.y > 0.5 && w.scrollers == (true, true)
         let track = max(0, view - 4 - (both ? 10 : 0))
         let length = max(24, track * view / max(content, 1))
         let range = max(0, content - view)
@@ -399,7 +400,7 @@ enum Drag {
             switch d {
             case let .press(w):
                 let inside = w.windowFrame.contains(p)
-                if inside != pressedInside { pressedInside = inside; invalidate() }
+                if inside != pressedInside { pressedInside = inside; w.events.onPress?(inside); invalidate() }
             case let .slider(w):
                 setSlider(w, p)
             case let .scrollThumb(w, vertical, startMouse, startOffset):
@@ -491,7 +492,7 @@ enum Drag {
             rw_window_capture(n, 1)
             setSlider(w, p)
         case .textField, .textEditor:
-            if let r = w.rich { rw_rich_focus(r.pointer) } else if let e = w.edit { rw_edit_focus(e.pointer, 0) }
+            w.focusTextControl()
         case .dropdown:
             showOptions(w, f, n)
         case .menuButton:
@@ -514,6 +515,7 @@ enum Drag {
             pressedInside = true
             drag = .press(w)
             rw_window_capture(n, 1)
+            w.events.onPress?(true)
         }
         invalidate()
     }
@@ -532,6 +534,7 @@ enum Drag {
         let wasInside = pressedInside
         pressedInside = false
         rw_window_capture(n, 0)
+        if case let .press(w) = d, wasInside { w.events.onPress?(false) }
         invalidate()
         guard button == 0, case let .press(w) = d, wasInside, w.windowFrame.contains(p), w.props.enabled else { return }
         activate(w, at: p, n)
@@ -595,6 +598,7 @@ enum Drag {
     func scroll(_ s: DrawnWidget, to p: CGPoint) {
         let m = s.maxScroll
         let clamped = CGPoint(x: max(0, min(m.x, p.x)).rounded(), y: max(0, min(m.y, p.y)).rounded())
+        s.pendingScroll = nil
         guard clamped != s.scrollOffset else { return }
         s.scrollOffset = clamped
         invalidate()
@@ -654,6 +658,7 @@ enum Drag {
             focusNextField(backward: press.shift)
             return true
         }
+        if name == "escape", popover?.transient == true { closePopoverWindow(); return true }
         if name == "escape", focusedField != nil, let n = native {
             rw_window_focus(n)
             return true
@@ -672,6 +677,8 @@ enum Drag {
             if let t = w.props.text { out += " \"" + t.runs.map(\.string).joined().prefix(30) + "\"" }
             if !w.props.title.isEmpty { out += " title=\(w.props.title)" }
             if w.pointerHandler != nil { out += " pointer" }
+            if w.standsIn { out += " covered" }
+            if w.isRich { out += " layers=\(w.richLayers.below?.ops.count ?? 0),\(w.richLayers.above?.ops.count ?? 0)" }
             if w.passesThrough { out += " through" }
             if let t = w.props.tooltip { out += " tip=\(t)" }
             out += "\n"

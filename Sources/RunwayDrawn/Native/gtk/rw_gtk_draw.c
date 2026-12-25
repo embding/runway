@@ -5,6 +5,7 @@
 #if defined(__linux__) || defined(__FreeBSD__)
 #include "rw_gtk.h"
 #include <gdk-pixbuf/gdk-pixbuf.h>
+#include "runway_gtk.h"
 
 // MARK: Passes
 
@@ -20,6 +21,7 @@ static void reset_pass(rw_window *w) {
     w->dash_count = 0;
     w->round_caps = FALSE;
     w->clip_depth = 0;
+    if (w->groups) g_array_set_size(w->groups, 0);
 }
 
 void rwg_begin_surface(rw_window *s, cairo_t *cr) {
@@ -64,6 +66,23 @@ void rw_draw_set_transform(rw_window *w, double a, double b, double c, double d,
     if (!w->cr) return;
     cairo_matrix_init(&w->transform, a, b, c, d, tx, ty);
     w->has_transform = !(a == 1 && b == 0 && c == 0 && d == 1 && tx == 0 && ty == 0);
+    rwg_apply_matrix(w);
+}
+
+void rw_draw_push_group(rw_window *w, double a, double b, double c, double d, double tx, double ty) {
+    if (!w->cr) return;
+    if (!w->groups) w->groups = g_array_new(FALSE, FALSE, sizeof(cairo_matrix_t));
+    g_array_append_val(w->groups, w->base);
+    cairo_matrix_t m;
+    cairo_matrix_init(&m, a, b, c, d, tx, ty);
+    cairo_matrix_multiply(&w->base, &m, &w->base);
+    rwg_apply_matrix(w);
+}
+
+void rw_draw_pop_group(rw_window *w) {
+    if (!w->cr || !w->groups || !w->groups->len) return;
+    w->base = g_array_index(w->groups, cairo_matrix_t, w->groups->len - 1);
+    g_array_set_size(w->groups, w->groups->len - 1);
     rwg_apply_matrix(w);
 }
 
@@ -271,6 +290,8 @@ struct rw_text {
     PangoAttrList *attrs;
     int alignment, line_limit, truncation;
     PangoLayout *layout;
+    int *ends;   // where each run ends in `string`
+    int runs;
 };
 
 static PangoContext *measure_context(void) {
@@ -307,12 +328,15 @@ rw_text *rw_text_create(const rw_text_run *runs, int count, int alignment, int l
     t->line_limit = line_limit;
     t->truncation = truncation;
     t->attrs = pango_attr_list_new();
+    t->ends = g_new0(int, count > 0 ? count : 1);
+    t->runs = count;
     GString *s = g_string_new(NULL);
     for (int i = 0; i < count; i++) {
         const rw_text_run *r = &runs[i];
         guint start = (guint)s->len;
         if (r->text) g_string_append(s, r->text);
         guint end = (guint)s->len;
+        t->ends[i] = (int)end;
         if (end == start) continue;
         PangoFontDescription *d = pango_font_description_new();
         const char *family = r->family && *r->family ? r->family : (rwg.ui_family ? rwg.ui_family : "Sans");
@@ -360,6 +384,7 @@ void rw_text_free(rw_text *t) {
     if (t->layout) g_object_unref(t->layout);
     pango_attr_list_unref(t->attrs);
     g_free(t->string);
+    g_free(t->ends);
     g_free(t);
 }
 
@@ -410,6 +435,15 @@ void rw_text_measure(rw_text *t, double max_width, double *width, double *height
     if (max_width > 0 && w > max_width) w = max_width;
     *width = w;
     *height = h;
+}
+
+int rw_text_run_rects(rw_text *t, double max_width, rw_run_rect *out, int max) {
+    if (!t || max <= 0) return 0;
+    runway_run_rect *r = g_new0(runway_run_rect, max);
+    int n = runway_layout_run_rects(layout_for(t, max_width > 0 ? max_width : 0), t->ends, t->runs, t->line_limit, r, max);
+    for (int i = 0; i < n; i++) out[i] = (rw_run_rect){ r[i].line, r[i].run, r[i].first, r[i].last, r[i].x, r[i].y, r[i].width, r[i].height, r[i].baseline };
+    g_free(r);
+    return n;
 }
 
 int rw_text_baselines(rw_text *t, double max_width, double *out, int max) {

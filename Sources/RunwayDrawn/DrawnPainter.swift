@@ -28,7 +28,18 @@ import CRunwayDrawn
         n = native
         theme = window.backend.theme
         scale = window.scale
+        paintPass()
+        // A text control that turned out to be covered is drawn as text, one
+        // that no longer is as itself: again, with that known.
+        if settleStandIns() { paintPass() }
+        rw_window_set_timer(n, frameInterval.map { Int32(($0 * 1000).rounded()) } ?? 0)
+        n = nil
+    }
+
+    private func paintPass() {
         fills.removeAll(keepingCapacity: true)
+        textControls.removeAll(keepingCapacity: true)
+        groups = 0
         frameInterval = nil
         let popover = window.popover != nil
         let base = popover ? theme.popoverBackground : theme.windowBackground
@@ -43,8 +54,113 @@ import CRunwayDrawn
             stroke(bounds, 0, theme.popoverBorder, width: hairline)
         }
         if let tip = window.shownTooltip { tooltip(tip.text, at: tip.at, in: bounds) }
-        rw_window_set_timer(n, frameInterval.map { Int32(($0 * 1000).rounded()) } ?? 0)
-        n = nil
+    }
+
+    // MARK: Text controls under other views
+
+    /// The text controls met so far this pass, with what's drawn over them.
+    /// They are native controls, above everything the window draws; under an
+    /// overlay, or in a view that's fading or moving, their text is drawn in
+    /// their place instead.
+    private var textControls: [(widget: DrawnWidget, frame: CGRect, covered: Bool, room: CGRect)] = []
+    /// How many transformed groups are open.
+    private var groups = 0
+
+    /// Notes a text control; whether to draw its text instead of it.
+    private func standsIn(_ w: DrawnWidget, _ f: CGRect, clip: CGRect, alpha: Double) -> Bool {
+        w.paintedFrame = f
+        let moving = (groups > 0 || alpha < 0.99) && !w.editFocused && !w.wantsFocus
+        textControls.append((w, f.intersection(clip), moving, f))
+        return w.standsIn
+    }
+
+    /// Something of `alpha` was drawn on `r` (window coordinates).
+    private func covered(_ r: CGRect, alpha: Double) {
+        guard !textControls.isEmpty, alpha > 0.02 else { return }
+        for i in textControls.indices where !textControls[i].covered {
+            let c = textControls[i], over = c.frame.intersection(r)
+            guard !over.isNull, over.width > 2, over.height > 2 else { continue }
+            // One being typed in stays, unless it's hidden for the most part.
+            if c.widget.editFocused || c.widget.wantsFocus {
+                guard alpha > 0.9, over.width * over.height > c.frame.width * c.frame.height / 2 else { continue }
+            }
+            textControls[i].covered = true
+        }
+    }
+
+    /// A label was drawn on `r`: a text view it's over gives way to it there
+    /// (a message's time in the corner of its text), keeping the largest
+    /// part of itself beside it.
+    private func labelled(_ r: CGRect) {
+        for i in textControls.indices {
+            let c = textControls[i], room = c.room, over = room.intersection(r)
+            guard c.widget.kind == .textEditor || c.widget.isRich, !c.widget.editFocused, !c.widget.wantsFocus,
+                  !over.isNull, over.width > 2, over.height > 2 else { continue }
+            let sides = [CGRect(x: room.minX, y: room.minY, width: room.width, height: over.minY - room.minY),
+                         CGRect(x: room.minX, y: over.maxY, width: room.width, height: room.maxY - over.maxY),
+                         CGRect(x: room.minX, y: room.minY, width: over.minX - room.minX, height: room.height),
+                         CGRect(x: over.maxX, y: room.minY, width: room.maxX - over.maxX, height: room.height)]
+            textControls[i].room = sides.max { $0.width * $0.height < $1.width * $1.height } ?? room
+        }
+    }
+
+    /// Where the native control of a text view goes: all of `f`, or beside
+    /// the labels over it (which sit where there's no text).
+    private func nativeRoom(_ w: DrawnWidget, _ f: CGRect) -> CGRect {
+        w.nativeRoom?.offsetBy(dx: f.minX, dy: f.minY) ?? f
+    }
+
+    private func settleStandIns() -> Bool {
+        var changed = false
+        for c in textControls {
+            // Relative to the view, which may scroll.
+            guard let f = c.widget.paintedFrame else { continue }
+            let room = c.room == f ? nil : c.room.offsetBy(dx: -f.minX, dy: -f.minY)
+            if room != c.widget.nativeRoom { c.widget.nativeRoom = room; changed = true }
+        }
+        for c in textControls where c.widget.standsIn != c.covered {
+            c.widget.standsIn = c.covered
+            changed = true
+        }
+        return changed
+    }
+
+    private func drawStandIn(_ w: DrawnWidget, _ r: CGRect, size: CGFloat, color: RGBA, alpha: Double) {
+        rw_draw_set_offset(n, 0, 0)
+        rw_draw_push_clip(n, Double(r.minX), Double(r.minY), Double(r.width), Double(r.height))
+        if w.isRich {
+            /// What the view draws under or over its text (a placeholder, say).
+            func layer(_ list: CGDisplayList?) {
+                guard let list else { return }
+                rw_draw_set_offset(n, Double(r.minX), Double(r.minY))
+                DisplayListPlayer.replay(list, n, origin: r.origin, alpha: alpha)
+                rw_draw_set_transform(n, 1, 0, 0, 1, 0, 0)
+                rw_draw_set_alpha(n, Float(alpha))
+                rw_draw_set_offset(n, 0, 0)
+            }
+            let c = w.richConfig
+            let runs = w.richRuns.filter { !$0.hidden }.map { run in
+                TextRun(string: run.string, font: run.font, color: run.color ?? c.textColor ?? theme.label, underline: run.underline,
+                        strikethrough: run.strikethrough, tracking: run.kern, background: run.background)
+            }
+            var styled = StyledText(runs: runs)
+            if let p = w.richRuns.first?.paragraph { styled.alignment = p.alignment; styled.lineSpacing = p.lineSpacing }
+            w.label.set(styled)
+            let inner = CGRect(x: r.minX + c.insets.leading, y: r.minY + c.insets.top,
+                               width: max(0, r.width - c.insets.leading - c.insets.trailing), height: r.height)
+            layer(w.richLayers.below)
+            text(w.label, inner, color, centred: false)
+            layer(w.richLayers.above)
+        } else {
+            var string = w.edit != nil ? w.editText : w.props.string
+            let empty = string.isEmpty
+            if case .textField(true) = w.kind { string = String(repeating: "\u{2022}", count: string.count) }
+            let multiline = w.kind == .textEditor
+            w.label.set(StyledText(runs: [TextRun(string: empty ? w.props.placeholder : string, font: FontSpec(size: size), color: nil)],
+                                   alignment: w.fieldAlignment, lineLimit: multiline ? nil : 1))
+            text(w.label, r, empty ? theme.placeholder : color, centred: !multiline)
+        }
+        rw_draw_pop_clip(n)
     }
 
     /// A tooltip bubble below the pointer, kept inside the window.
@@ -72,7 +188,79 @@ import CRunwayDrawn
     private func snap(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
     private var hairline: CGFloat { scale >= 2 ? 0.5 : 1 / scale }
 
+    /// Draws a widget through its effect and the animation it's in.
     private func paint(_ w: DrawnWidget, origin: CGPoint, clip: CGRect, alpha: Double) {
+        guard w.effect != .none || w.presentation != .settled else { paintPlain(w, origin: origin, clip: clip, alpha: alpha); return }
+        let e = w.effect, p = w.presentation
+        let a = alpha * e.opacity * p.opacity
+        guard a > 0.004 else { return }
+        let o = CGPoint(x: snap(origin.x + w.frame.minX), y: snap(origin.y + w.frame.minY))
+        let m = e.transform.concatenating(p.transform)
+        var clip = clip
+        if !m.isIdentity {
+            // About the widget's top left, in window coordinates.
+            let t = CGAffineTransform(translationX: -o.x, y: -o.y).concatenating(m).concatenating(CGAffineTransform(translationX: o.x, y: o.y))
+            rw_draw_push_group(n, Double(t.a), Double(t.b), Double(t.c), Double(t.d), Double(t.tx), Double(t.ty))
+            groups += 1
+            // What's cut off outside may show once moved: cull in the moved space.
+            clip = abs(t.a * t.d - t.b * t.c) > 1e-6 ? clip.applying(t.inverted()) : clip
+        }
+        if let s = e.shadow, s.color.a > 0, let shape = silhouette(w, origin: origin) {
+            shadow(shape.rect, shape.radius, s, alpha: a)
+        }
+        if let path = w.clipPath {
+            rw_draw_set_offset(n, Double(o.x), Double(o.y))
+            rw_draw_push_clip_path(n, path.pointer)
+        }
+        paintPlain(w, origin: origin, clip: clip, alpha: a)
+        if w.clipPath != nil {
+            rw_draw_set_offset(n, 0, 0)
+            rw_draw_pop_clip(n)
+        }
+        if !m.isIdentity { rw_draw_pop_group(n); groups -= 1 }
+    }
+
+    /// The outline a view's shadow follows: its clip, or the first thing
+    /// filled in it (a card's background).
+    private func silhouette(_ w: DrawnWidget, origin: CGPoint) -> (rect: CGRect, radius: CGFloat)? {
+        let o = CGPoint(x: origin.x + w.frame.minX, y: origin.y + w.frame.minY)
+        func box(_ s: ShapePath) -> (rect: CGRect, radius: CGFloat) {
+            let r = s.bounds.offsetBy(dx: o.x, dy: o.y)
+            switch s {
+            case let .roundedRect(_, radius): return (r, radius)
+            case .ellipse: return (r, min(r.width, r.height) / 2)
+            default: return (r, 0)
+            }
+        }
+        if let c = w.effect.clip { return box(c) }
+        for d in w.props.drawing { if case let .fill(s, paint) = d, paint.averageColor.a > 0.02 { return box(s) } }
+        if case .text = w.kind { return nil }
+        for c in w.children { if let s = silhouette(c, origin: o) { return s } }
+        return nil
+    }
+
+    /// A Gaussian shadow of a rounded rectangle, built from nested fills
+    /// whose opacities add up to the blurred edge's profile.
+    private func shadow(_ rect: CGRect, _ radius: CGFloat, _ s: VisualEffect.Shadow, alpha: Double) {
+        rw_draw_set_offset(n, 0, 0)
+        rw_draw_set_alpha(n, Float(alpha))
+        let r = rect.offsetBy(dx: s.x, dy: s.y)
+        let sigma = max(0.01, Double(s.radius))
+        let steps = max(1, min(28, Int((sigma * 2.4).rounded(.up))))
+        var drawn = 0.0
+        for i in 0..<steps {
+            // From 2.2σ outside the edge to 2.2σ inside it.
+            let out = sigma * 2.2 * (1 - 2 * (Double(i) + 0.5) / Double(steps))
+            let coverage = 0.5 * erfc(out / (sigma * 2.0.squareRoot())) * s.color.a
+            let layer = (coverage - drawn) / max(1e-6, 1 - drawn)
+            drawn = coverage
+            let ring = r.insetBy(dx: -out, dy: -out)
+            guard ring.width > 0, ring.height > 0, layer > 0 else { continue }
+            fill(ring, max(0, min(radius + max(0, out) + sigma * 0.5, min(ring.width, ring.height) / 2)), s.color.withAlpha(layer))
+        }
+    }
+
+    private func paintPlain(_ w: DrawnWidget, origin: CGPoint, clip: CGRect, alpha: Double) {
         let a = alpha * w.props.opacity
         guard a > 0.004 else { return }
         let f = CGRect(x: snap(origin.x + w.frame.minX), y: snap(origin.y + w.frame.minY),
@@ -257,6 +445,7 @@ import CRunwayDrawn
             break
         case .text:
             text(w.label, bounds, theme.label)
+            labelled(f)
         case .button:
             pushButton(w, bounds, m, tint)
         case let .toggle(k):
@@ -269,9 +458,9 @@ import CRunwayDrawn
                 text(title(w.label, p.title, m), r.insetBy(dx: m.padding / 2, dy: 0), theme.label)
             }
         case .textField:
-            textField(w, f, clip: clip, m, tint)
+            textField(w, f, clip: clip, alpha: alpha, m, tint)
         case .textEditor:
-            textEditor(w, f, clip: clip, tint)
+            textEditor(w, f, clip: clip, alpha: alpha, tint)
         case .slider:
             slider(w, bounds, tint)
         case .stepper:
@@ -381,7 +570,7 @@ import CRunwayDrawn
     private var snapOffsetX: CGFloat = 0
     private var snapOffsetY: CGFloat = 0
 
-    private func textField(_ w: DrawnWidget, _ f: CGRect, clip: CGRect, _ m: Metrics, _ tint: RGBA) {
+    private func textField(_ w: DrawnWidget, _ f: CGRect, clip: CGRect, alpha: Double, _ m: Metrics, _ tint: RGBA) {
         let p = w.props
         let r = controlRect(f.size, m)
         let bg: RGBA
@@ -399,32 +588,41 @@ import CRunwayDrawn
         let inset: CGFloat = p.bordered ? 6 : 0
         let editFrame = CGRect(x: f.minX + inset, y: f.minY + snap((f.height - lineHeight) / 2), width: max(0, f.width - 2 * inset), height: lineHeight)
         let textColor = (p.enabled ? theme.label : theme.secondaryLabel).over(bg)
+        if standsIn(w, f, clip: clip, alpha: alpha) {
+            drawStandIn(w, editFrame, size: m.font, color: p.enabled ? theme.label : theme.secondaryLabel, alpha: alpha)
+            return
+        }
         window.placeEdit(w, frame: editFrame, clip: clip.intersection(f.insetBy(dx: -1, dy: -1)), multiline: false,
                          style: (size: m.font, text: textColor, background: bg))
     }
 
-    private func textEditor(_ w: DrawnWidget, _ f: CGRect, clip: CGRect, _ tint: RGBA) {
+    private func textEditor(_ w: DrawnWidget, _ f: CGRect, clip: CGRect, alpha: Double, _ tint: RGBA) {
         let b = CGRect(origin: .zero, size: f.size)
         if w.isRich {
             // An AppKit text view: its background, then the RichEdit over it.
             let c = w.richConfig
             let fillColor = c.background ?? theme.textBackground
             if c.drawsBackground { fill(b, 0, fillColor) }
+            if standsIn(w, f, clip: clip, alpha: alpha) { drawStandIn(w, f, size: c.font.size, color: theme.label, alpha: alpha); return }
             let bg = c.drawsBackground ? fillColor.over(background(behind: f)) : background(behind: f)
-            window.placeRich(w, frame: f, clip: clip, background: bg)
+            let room = nativeRoom(w, f)
+            window.placeRich(w, frame: f, clip: clip.intersection(room), background: bg)
             return
         }
         fill(b, 0, theme.textBackground)
         stroke(b, 0, w.editFocused ? tint.withAlpha(0.7) : theme.fieldBorder, width: hairline)
         let bg = theme.textBackground.over(theme.windowBackground)
         let inner = f.insetBy(dx: 5, dy: 4)
-        window.placeEdit(w, frame: inner, clip: clip.intersection(f), multiline: true,
+        if standsIn(w, f, clip: clip, alpha: alpha) { drawStandIn(w, inner, size: 13, color: theme.label, alpha: alpha); return }
+        let room = nativeRoom(w, f)
+        window.placeEdit(w, frame: inner, clip: clip.intersection(room), multiline: true,
                          style: (size: 13, text: theme.label.over(bg), background: bg))
     }
 
     /// The opaque colour drawn behind a rectangle so far this pass.
     private func background(behind r: CGRect) -> RGBA {
-        let base = rw_window_backdrop(n) != 0 ? (theme.dark ? RGBA(hex: 0x202020) : RGBA(hex: 0xF3F3F3)) : theme.windowBackground
+        let base = window.popover != nil ? theme.popoverBackground.over(theme.windowBackground)
+            : rw_window_backdrop(n) != 0 ? (theme.dark ? RGBA(hex: 0x202020) : RGBA(hex: 0xF3F3F3)) : theme.windowBackground
         var layers: [RGBA] = []
         let probe = CGPoint(x: r.midX, y: r.midY)
         for (rect, c) in fills.reversed() where rect.contains(probe) {
@@ -645,7 +843,10 @@ import CRunwayDrawn
             symbol(symbolName(name, p.imageSymbolVariant), box, p.imageTint ?? theme.label, fallback: w.label,
                    background: background(behind: w.windowFrame))
         case .file, .pixels:
-            if let img = w.image.pointer { rw_draw_image(n, img, 0, 0, Double(b.width), Double(b.height)) }
+            if let img = w.image.pointer {
+                rw_draw_image(n, img, 0, 0, Double(b.width), Double(b.height))
+                covered(b.offsetBy(dx: snapOffsetX, dy: snapOffsetY), alpha: 1)
+            }
         case .none:
             break
         }
@@ -659,11 +860,16 @@ import CRunwayDrawn
             case let .fill(shape, paint):
                 if setPaint(paint, shape.bounds) {
                     drawShape(w, i, shape, fill: true, width: 0)
+                    covered(shape.bounds.offsetBy(dx: f.minX, dy: f.minY), alpha: alpha * paint.averageColor.a)
                     if case let .color(c) = paint, c.a > 0 {
-                        switch shape {
-                        case .rect, .roundedRect: fills.append((shape.bounds.offsetBy(dx: f.minX, dy: f.minY), c.multiplyingAlpha(w.props.opacity)))
-                        default: break
+                        // An outline counts as its bounds where it's box-like
+                        // (a rectangle with corners of its own).
+                        let box: Bool = switch shape {
+                        case .rect, .roundedRect: true
+                        case .path: Self.isBoxLike(shape)
+                        default: false
                         }
+                        if box { fills.append((shape.bounds.offsetBy(dx: f.minX, dy: f.minY), c.multiplyingAlpha(w.props.opacity))) }
                     }
                 }
             case let .stroke(shape, paint, style):
@@ -692,6 +898,30 @@ import CRunwayDrawn
                 DisplayListPlayer.replay(list, n, origin: f.origin, alpha: alpha)
             }
         }
+    }
+
+    /// Whether a path has straight runs along all four sides of its bounds.
+    static func isBoxLike(_ shape: ShapePath) -> Bool {
+        guard case let .path(elements) = shape, elements.count <= 32 else { return false }
+        let b = shape.bounds
+        var last = CGPoint.zero, start = CGPoint.zero
+        var sides = [false, false, false, false]
+        func line(to p: CGPoint) {
+            if abs(p.y - last.y) < 0.01, abs(p.x - last.x) > b.width / 3 {
+                if abs(p.y - b.minY) < 0.01 { sides[0] = true } else if abs(p.y - b.maxY) < 0.01 { sides[1] = true }
+            } else if abs(p.x - last.x) < 0.01, abs(p.y - last.y) > b.height / 3 {
+                if abs(p.x - b.minX) < 0.01 { sides[2] = true } else if abs(p.x - b.maxX) < 0.01 { sides[3] = true }
+            }
+        }
+        for e in elements {
+            switch e {
+            case let .move(p): start = p; last = p
+            case let .line(p): line(to: p); last = p
+            case let .quad(p, _), let .curve(p, _, _): last = p
+            case .close: line(to: start); last = start
+            }
+        }
+        return !sides.contains(false)
     }
 
     /// Sets the current paint; false if there is nothing to draw.
@@ -740,13 +970,13 @@ import CRunwayDrawn
         rw_draw_set_alpha(n, Float(alpha))
         let m = w.maxScroll
         let local = CGPoint(x: window.mouse.x - f.minX, y: window.mouse.y - f.minY)
-        if m.y > 0.5 {
+        if m.y > 0.5, w.scrollers.vertical {
             let (pos, length, _) = window.thumb(w, vertical: true)
             let hot = dragging || local.x >= f.width - 12
             let width: CGFloat = hot ? 9 : 7
             fill(CGRect(x: f.width - width - 2, y: pos, width: width, height: length), width / 2, hot ? theme.scrollThumbHot : theme.scrollThumb)
         }
-        if m.x > 0.5 {
+        if m.x > 0.5, w.scrollers.horizontal {
             let (pos, length, _) = window.thumb(w, vertical: false)
             let hot = dragging || local.y >= f.height - 12
             let height: CGFloat = hot ? 9 : 7

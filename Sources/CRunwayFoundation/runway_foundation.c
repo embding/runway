@@ -80,6 +80,78 @@ __attribute__((constructor)) static void runway_cf_install(void) {
 
 int runway_cf_swift_equality_installed(void) { return installed; }
 
+#elif defined(_WIN32)
+// Foundation.dll exports neither the class nor the bridge, so the class is
+// found by its name in the DLL's data, and Swift's equality comes from
+// RunwayFoundation (CoreFoundationEquality.swift) where it's linked in.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdint.h>
+#include <string.h>
+
+typedef struct {
+    int64_t version;
+    const char *className;
+    void *init, *copy, *finalize;
+    unsigned char (*equal)(const void *, const void *);
+    uint64_t (*hash)(const void *);
+} RunwayCFRuntimeClass;
+
+unsigned char runway_swift_equal(const void *a, const void *b);
+uint64_t runway_swift_hash(const void *a);
+unsigned char runway_plain_equal(const void *a, const void *b) { return a == b; }
+uint64_t runway_plain_hash(const void *a) { return (uint64_t)a; }
+#pragma comment(linker, "/alternatename:runway_swift_equal=runway_plain_equal")
+#pragma comment(linker, "/alternatename:runway_swift_hash=runway_plain_hash")
+
+static int installed;
+
+__attribute__((constructor)) static void runway_cf_install(void) {
+    const uint8_t *base = (const uint8_t *)GetModuleHandleW(L"Foundation.dll");
+    if (!base) return;
+    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+    const IMAGE_SECTION_HEADER *sections = IMAGE_FIRST_SECTION(nt);
+    static const char name[] = "\0Not A Type";
+    const char *found = NULL;
+    for (int i = 0; i < nt->FileHeader.NumberOfSections && !found; i++) {
+        if (memcmp(sections[i].Name, ".rdata", 7) != 0) continue;
+        const char *p = (const char *)base + sections[i].VirtualAddress, *end = p + sections[i].Misc.VirtualSize - sizeof name;
+        for (; p < end; p++) {
+            p = memchr(p, 0, end - p);
+            if (!p) break;
+            if (memcmp(p, name, sizeof name) == 0) { found = p + 1; break; }
+        }
+    }
+    if (!found) return;
+    MEMORY_BASIC_INFORMATION page;
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+        if (memcmp(sections[i].Name, ".rdata", 7) != 0 && memcmp(sections[i].Name, ".data", 6) != 0) continue;
+        const uint8_t *start = base + sections[i].VirtualAddress, *end = start + sections[i].Misc.VirtualSize;
+        for (const uint8_t *p = start; p + sizeof(RunwayCFRuntimeClass) <= end; p += 8) {
+            RunwayCFRuntimeClass *cls = (RunwayCFRuntimeClass *)p;
+            if (cls->className != found || cls->version != 0 || !cls->equal || !cls->hash) continue;
+            // Both must be Foundation's code before they're replaced.
+            if (!VirtualQuery((const void *)cls->equal, &page, sizeof page) || page.AllocationBase != (void *)base) continue;
+            DWORD old;
+            if (!VirtualProtect(cls, sizeof *cls, PAGE_READWRITE, &old)) return;
+            cls->equal = runway_swift_equal;
+            cls->hash = runway_swift_hash;
+            VirtualProtect(cls, sizeof *cls, old, &old);
+            installed = 1;
+            return;
+        }
+    }
+}
+
+int runway_cf_swift_equality_installed(void) { return installed; }
+
 #else
 int runway_cf_swift_equality_installed(void) { return 0; }
+#endif
+
+#if defined(__GLIBC__)
+#include <malloc.h>
+void runway_release_free_memory(void) { malloc_trim(0); }
+#else
+void runway_release_free_memory(void) {}
 #endif

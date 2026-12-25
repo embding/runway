@@ -143,6 +143,7 @@ void rw_window_get_content_size(rw_window *w, double *width, double *height);
 void rw_window_set_min_size(rw_window *w, double width, double height);
 void rw_window_set_resizable(rw_window *w, int resizable);
 void rw_window_show(rw_window *w);
+void rw_window_set_minimized(rw_window *w, int minimized);
 void rw_window_center(rw_window *w);
 // The outer top-left on the desktop (DIPs of the window's monitor).
 void rw_window_set_position(rw_window *w, double x, double y);
@@ -160,6 +161,8 @@ rw_window *rw_popup_create(rw_window *owner, void *ctx);
 void rw_popup_place(rw_window *popup, double x, double y, double width, double height);
 // Where `w`'s client origin is in `other`'s client DIPs.
 void rw_window_offset_in(rw_window *w, rw_window *other, double *x, double *y);
+// The pointer in the window's coordinates, wherever on screen it is.
+void rw_window_pointer(rw_window *w, double *x, double *y);
 void rw_window_set_cursor_image(rw_window *w, int width, int height, const uint8_t *rgba, int hot_x, int hot_y);
 void rw_window_set_decorated(rw_window *w, int decorated);
 void rw_window_begin_move(rw_window *w);
@@ -181,6 +184,10 @@ void rw_run_modal(volatile int *done);
 void rw_draw_clear(rw_window *w, rw_color c);
 void rw_draw_set_offset(rw_window *w, double x, double y);
 void rw_draw_set_alpha(rw_window *w, float alpha);
+/// Everything until the matching pop is drawn through this transform too
+/// (window coordinates, over any group already pushed).
+void rw_draw_push_group(rw_window *w, double a, double b, double c, double d, double tx, double ty);
+void rw_draw_pop_group(rw_window *w);
 void rw_draw_push_clip(rw_window *w, double x, double y, double width, double height);
 void rw_draw_pop_clip(rw_window *w);
 // A transform (applied before the offset) for what follows, until the next
@@ -235,6 +242,10 @@ rw_text *rw_text_create(const rw_text_run *runs, int count, int alignment, int l
 void rw_text_free(rw_text *t);
 // Size wrapped to max_width (<= 0: unlimited); honours the line limit.
 void rw_text_measure(rw_text *t, double max_width, double *width, double *height);
+// Where each run sits on each line, wrapped to max_width; returns how many.
+// `first`..`last`: the characters (Unicode scalars) of the run on the line.
+typedef struct { int line, run, first, last; double x, y, width, height, baseline; } rw_run_rect;
+int rw_text_run_rects(rw_text *t, double max_width, rw_run_rect *out, int max);
 // Line baselines from the top, wrapped to max_width; returns how many.
 int rw_text_baselines(rw_text *t, double max_width, double *out, int max);
 
@@ -308,6 +319,8 @@ rw_window *rw_rich_surface(rw_rich *r);
 typedef struct rw_tray rw_tray;
 rw_tray *rw_tray_create(const char *tooltip, void *ctx);
 void rw_tray_update(rw_tray *t, const char *tooltip, int visible);
+/// Its own icon, as square straight RGBA pixels (NULL: the program's).
+void rw_tray_set_icon(rw_tray *t, const unsigned char *rgba, int size);
 void rw_tray_destroy(rw_tray *t);
 
 // Popup menus; ids must be > 0. rw_menu_popup returns the chosen id or 0.

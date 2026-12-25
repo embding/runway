@@ -89,6 +89,7 @@ open class NSItemProvider: NSObject, NSCopying, @unchecked Sendable {
 
     /// A provider for a string, URL or data value.
     public convenience init(object: String) { self.init(item: object, typeIdentifier: Self.plainTextType) }
+    public convenience init(object: NSURL) { self.init(object: object as URL) }
     public convenience init(object: URL) { self.init(item: object, typeIdentifier: object.isFileURL ? Self.fileURLType : Self.urlType) }
 
     open func copy(with zone: NSZone? = nil) -> Any {

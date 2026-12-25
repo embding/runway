@@ -116,10 +116,30 @@ open class NSApplication: NSResponder {
                 NotificationCenter.default.post(n)
             }
             // As the Mac's "open documents" event follows launching.
-            let urls = Self.launchURLs(CommandLine.arguments)
-            if !urls.isEmpty { self.delegate?.application(self, open: urls) }
+            self.open(Self.launchURLs(CommandLine.arguments))
         }
     }
+
+    /// Hands the app files and links as the Mac does: links of its own
+    /// schemes to its "get URL" event handler when it has set one, and
+    /// everything else to its delegate.
+    func open(_ urls: [URL]) {
+        let events = NSAppleEventManager.shared()
+        let handlesLinks = events._hasEventHandler(forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+        let links = handlesLinks ? urls.filter { !$0.isFileURL } : []
+        for link in links {
+            let e = NSAppleEventDescriptor.appleEvent(withEventClass: AEEventClass(kInternetEventClass), eventID: AEEventID(kAEGetURL),
+                                                      targetDescriptor: nil, returnID: -1, transactionID: 0)
+            e.setParam(NSAppleEventDescriptor(string: link.absoluteString), forKeyword: AEKeyword(keyDirectObject))
+            events._dispatch(e)
+        }
+        let rest = urls.filter { !links.contains($0) }
+        if !rest.isEmpty { delegate?.application(self, open: rest) }
+    }
+
+    /// The URL schemes the app's Info.plist declares (CFBundleURLTypes).
+    static let urlSchemes: Set<String> = Set((Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? [])
+        .flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }.map { $0.lowercased() })
 
     /// The launch's "open application" event, marked as a login item launch
     /// when started from the autostart entry SMAppService writes.
@@ -133,11 +153,12 @@ open class NSApplication: NSResponder {
     }
 
     /// The files and folders named on the command line (existing paths or
-    /// `file:` URLs; options starting with "-" are skipped).
+    /// `file:` URLs) and links of the app's own schemes (options starting with "-" are skipped).
     static func launchURLs(_ arguments: [String]) -> [URL] {
         arguments.dropFirst().compactMap { a -> URL? in
             if a.hasPrefix("-") { return nil }
             if a.hasPrefix("file:"), let u = URL(string: a), u.isFileURL { return u }
+            if let u = URL(string: a), let s = u.scheme?.lowercased(), urlSchemes.contains(s) { return u }
             guard FileManager.default.fileExists(atPath: a) else { return nil }
             return URL(fileURLWithPath: a).standardizedFileURL
         }
@@ -270,7 +291,8 @@ open class NSApplication: NSResponder {
         if let copyright = info["NSHumanReadableCopyright"] as? String { lines.append(copyright) }
         _ = Runway.backend.services.alert(title: name, message: lines.joined(separator: "\n\n"), buttons: ["OK"], destructive: nil)
     }
-    open var applicationIconImage: NSImage?
+    /// Lazy: making an image asks NSApp for its appearance, and NSApp is still being made here.
+    open lazy var applicationIconImage: NSImage! = NSImage(named: NSImage.applicationIconName) ?? Bundle.main.appIcon ?? NSImage(size: NSSize(width: 128, height: 128))
     open var dockTile: NSDockTile { NSDockTile() }
     open func requestUserAttention(_ type: RequestUserAttentionType) -> Int { 0 }
     public enum RequestUserAttentionType: UInt, Sendable { case criticalRequest = 0, informationalRequest = 10 }
@@ -294,7 +316,7 @@ open class NSApplication: NSResponder {
     }
 }
 
-@preconcurrency @MainActor public var NSApp: NSApplication { NSApplication.shared }
+@preconcurrency @MainActor public var NSApp: NSApplication! { NSApplication.shared }
 
 public final class NSDockTile {
     public var badgeLabel: String?

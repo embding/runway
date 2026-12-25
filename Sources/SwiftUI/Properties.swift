@@ -74,8 +74,11 @@ public struct Binding<Value>: @unchecked Sendable {
         Binding<T>(get: { self.wrappedValue[keyPath: keyPath] }, set: { self.wrappedValue[keyPath: keyPath] = $0 })
     }
 
-    public func animation(_ animation: Animation? = .default) -> Binding<Value> { self }
-    public func transaction(_ transaction: Transaction) -> Binding<Value> { self }
+    public func animation(_ animation: Animation? = .default) -> Binding<Value> { transaction(Transaction(animation: animation)) }
+    public func transaction(_ transaction: Transaction) -> Binding<Value> {
+        let base = self
+        return Binding(get: { base.wrappedValue }, set: { v in withTransaction(transaction) { base.wrappedValue = v } })
+    }
 }
 
 extension Binding {
@@ -92,13 +95,6 @@ extension Binding {
 
 extension Binding: Identifiable where Value: Identifiable {
     public var id: Value.ID { wrappedValue.id }
-}
-
-public struct Transaction: Sendable {
-    public var animation: Animation?
-    public var disablesAnimations = false
-    public init() {}
-    public init(animation: Animation?) { self.animation = animation }
 }
 
 // MARK: Environment
@@ -267,7 +263,7 @@ nonisolated(unsafe) private var objectSubscriptions: [String: AnyCancellable] = 
 
 /// Re-renders `host` when `object` will change (one subscription per host
 /// and property path, replaced on each resolve).
-func observe<O: ObservableObject>(_ object: O, host: ViewHost, scope: Scope?, key: String) {
+func observe<O: ObservableObject>(_ object: O, host: ViewHost, scope: _ViewScope?, key: String) {
     // Re-runs only the view holding the object (see Graph.swift).
     let ref = UncheckedScopeRef(host: host, scope: scope)
     objectSubscriptions["\(ObjectIdentifier(host).hashValue)/\(key)"] = object.objectWillChange.sink { _ in
