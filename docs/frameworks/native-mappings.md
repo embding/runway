@@ -19,6 +19,7 @@ What each Apple API is backed by on each platform. "(to do)" marks gaps.
 | NaturalLanguage | Swift tokenizers, language detection; word vectors from `.vec` files | same |
 | Keychain (`SecItem…`) | per-user 0600 store | per-user store |
 | `NSData.compressed(.zlib)`, `trashItem` | zlib, freedesktop Trash | built-in inflater |
+| `SQLite3` | libsqlite3 | the `winsqlite3` in Windows, without `localtime` in SQL; full-text search (FTS5) needs an updated Windows 10 or 11 |
 | `Color(nsColor:)`, dynamic colours | follow light/dark | follow light/dark |
 | `NSView.draw(_:)`, `NSBezierPath`, `CGContext` | display list replayed with Cairo; text with Pango | (to do) |
 | `NSTextView` / TextKit 1 | GtkTextView (see [below](#text-views)) | plain multi-line text |
