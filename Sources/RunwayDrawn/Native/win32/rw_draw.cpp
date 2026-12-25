@@ -63,6 +63,7 @@ static void beginPass(rw_window *w) {
     w->offsetX = w->offsetY = 0;
     w->clipDepth = 0;
     w->clipKinds.clear();
+    w->groups.clear();
     w->paintColor = rw_color{0, 0, 0, 1};
     w->paint = w->solid;
     rw_draw_set_round_caps(w, 0);
@@ -155,17 +156,34 @@ extern "C" void rw_draw_clear(rw_window *w, rw_color c) {
     }
 }
 
+static D2D1::Matrix3x2F groupMatrix(rw_window *w) {
+    return w->groups.empty() ? D2D1::Matrix3x2F::Identity() : *D2D1::Matrix3x2F::ReinterpretBaseType(&w->groups.back());
+}
+
+extern "C" void rw_draw_push_group(rw_window *w, double a, double b, double c, double d, double tx, double ty) {
+    if (!w->painting) return;
+    D2D1::Matrix3x2F m((float)a, (float)b, (float)c, (float)d, (float)tx, (float)ty);
+    w->groups.push_back(m * groupMatrix(w));
+    w->rt->SetTransform(D2D1::Matrix3x2F::Translation(w->offsetX, w->offsetY) * groupMatrix(w));
+}
+
+extern "C" void rw_draw_pop_group(rw_window *w) {
+    if (!w->painting || w->groups.empty()) return;
+    w->groups.pop_back();
+    w->rt->SetTransform(D2D1::Matrix3x2F::Translation(w->offsetX, w->offsetY) * groupMatrix(w));
+}
+
 extern "C" void rw_draw_set_offset(rw_window *w, double x, double y) {
     if (!w->painting) return;
     w->offsetX = (float)x;
     w->offsetY = (float)y;
-    w->rt->SetTransform(D2D1::Matrix3x2F::Translation((float)x, (float)y));
+    w->rt->SetTransform(D2D1::Matrix3x2F::Translation((float)x, (float)y) * groupMatrix(w));
 }
 
 extern "C" void rw_draw_set_transform(rw_window *w, double a, double b, double c, double d, double tx, double ty) {
     if (!w->painting) return;
     D2D1::Matrix3x2F m((float)a, (float)b, (float)c, (float)d, (float)tx, (float)ty);
-    w->rt->SetTransform(m * D2D1::Matrix3x2F::Translation(w->offsetX, w->offsetY));
+    w->rt->SetTransform(m * D2D1::Matrix3x2F::Translation(w->offsetX, w->offsetY) * groupMatrix(w));
 }
 
 extern "C" void rw_draw_set_alpha(rw_window *w, float alpha) {
@@ -604,6 +622,42 @@ extern "C" void rw_text_measure(rw_text *t, double maxWidth, double *width, doub
     if (maxWidth > 0 && w > maxWidth) w = maxWidth;
     *width = w;
     *height = limitedHeight(t, layout, m.height);
+}
+
+extern "C" int rw_text_run_rects(rw_text *t, double maxWidth, rw_run_rect *out, int max) {
+    IDWriteTextLayout *layout = t ? layoutFor(t, maxWidth > 0 ? (float)maxWidth : kUnbounded, kUnbounded) : nullptr;
+    if (!layout) return 0;
+    UINT32 n = 0;
+    layout->GetLineMetrics(nullptr, 0, &n);
+    std::vector<DWRITE_LINE_METRICS> lines(n);
+    if (n == 0 || FAILED(layout->GetLineMetrics(lines.data(), n, &n))) return 0;
+    // Characters are counted as Unicode scalars: a surrogate pair is one.
+    auto scalars = [&](UINT32 from, UINT32 to) {
+        int c = 0;
+        for (UINT32 i = from; i < to && i < t->string.size(); i++) if ((t->string[i] & 0xFC00) != 0xDC00) c++;
+        return c;
+    };
+    int count = 0, limit = t->lineLimit > 0 && (UINT32)t->lineLimit < n ? t->lineLimit : (int)n;
+    UINT32 lineStart = 0;
+    float top = 0;
+    for (int i = 0; i < limit; i++) {
+        UINT32 lineEnd = lineStart + lines[(size_t)i].length;
+        for (size_t r = 0; r < t->ranges.size() && count < max; r++) {
+            const RwRange &run = t->ranges[r];
+            UINT32 a = run.start > lineStart ? run.start : lineStart, b = run.start + run.length < lineEnd ? run.start + run.length : lineEnd;
+            if (a >= b) continue;
+            DWRITE_HIT_TEST_METRICS hits[16];
+            UINT32 found = 0;
+            if (FAILED(layout->HitTestTextRange(a, b - a, 0, 0, hits, 16, &found))) continue;
+            int first = scalars(run.start, a), last = first + scalars(a, b);
+            for (UINT32 h = 0; h < found && count < max; h++) {
+                out[count++] = {i, (int)r, first, last, hits[h].left, top, hits[h].width, lines[(size_t)i].height, top + lines[(size_t)i].baseline};
+            }
+        }
+        lineStart = lineEnd;
+        top += lines[(size_t)i].height;
+    }
+    return count;
 }
 
 extern "C" int rw_text_baselines(rw_text *t, double maxWidth, double *out, int max) {

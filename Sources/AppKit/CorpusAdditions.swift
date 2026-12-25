@@ -112,6 +112,15 @@ extension NSWorkspace {
         launch(applicationURL, arguments: configuration.arguments, completionHandler: completionHandler)
     }
 
+    @discardableResult
+    public func openApplication(at applicationURL: URL, configuration: OpenConfiguration) async throws -> NSRunningApplication {
+        try await withCheckedThrowingContinuation { c in
+            openApplication(at: applicationURL, configuration: configuration) { app, error in
+                if let app { c.resume(returning: app) } else { c.resume(throwing: error ?? CocoaError(.fileNoSuchFile)) }
+            }
+        }
+    }
+
     public func open(_ urls: [URL], withApplicationAt applicationURL: URL, configuration: OpenConfiguration,
                      completionHandler: ((NSRunningApplication?, Error?) -> Void)? = nil) {
         launch(applicationURL, arguments: configuration.arguments + urls.map { $0.isFileURL ? $0.path : $0.absoluteString },

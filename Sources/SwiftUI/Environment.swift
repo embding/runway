@@ -106,6 +106,7 @@ public struct EnvironmentValues: @unchecked Sendable {
     var _pickerStyle: PickerStyleKind { get { self[PickerStyleKey.self] } set { self[PickerStyleKey.self] = newValue } }
     var _toggleStyle: ToggleStyleKind { get { self[ToggleStyleKey.self] } set { self[ToggleStyleKey.self] = newValue } }
     var _buttonStyle: ButtonStyleKind { get { self[ButtonStyleKey.self] } set { self[ButtonStyleKey.self] = newValue } }
+    var _customPrimitiveStyle: AnyPrimitiveButtonStyle? { get { self[CustomPrimitiveStyleKey.self] } set { self[CustomPrimitiveStyleKey.self] = newValue } }
     var _customButtonStyle: AnyButtonStyle? { get { self[CustomButtonStyleKey.self] } set { self[CustomButtonStyleKey.self] = newValue } }
     var _customToggleStyle: AnyToggleStyle? { get { self[CustomToggleStyleKey.self] } set { self[CustomToggleStyleKey.self] = newValue } }
     var _customLabelStyle: AnyLabelStyle? { get { self[CustomLabelStyleKey.self] } set { self[CustomLabelStyleKey.self] = newValue } }
@@ -174,6 +175,7 @@ struct HelpKey: EnvironmentKey { static var defaultValue: String? { nil } }
 struct LabelsHiddenKey: EnvironmentKey { static var defaultValue: Bool { false } }
 struct PickerStyleKey: EnvironmentKey { static var defaultValue: PickerStyleKind { .automatic } }
 struct ToggleStyleKey: EnvironmentKey { static var defaultValue: ToggleStyleKind { .automatic } }
+struct CustomPrimitiveStyleKey: EnvironmentKey { static var defaultValue: AnyPrimitiveButtonStyle? { nil } }
 struct ButtonStyleKey: EnvironmentKey { static var defaultValue: ButtonStyleKind { .automatic } }
 struct CustomButtonStyleKey: EnvironmentKey { static var defaultValue: AnyButtonStyle? { nil } }
 struct CustomToggleStyleKey: EnvironmentKey { static var defaultValue: AnyToggleStyle? { nil } }
@@ -299,7 +301,6 @@ extension View {
     public func help(_ text: Text) -> some View { environment { $0._help = text.plainText } }
     public func labelsHidden() -> some View { environment { $0._labelsHidden = true } }
     public func scrollDisabled(_ disabled: Bool) -> some View { environment { if disabled { $0.isScrollEnabled = false } } }
-    public func opacity(_ opacity: Double) -> some View { environment { $0._opacity *= opacity } }
     public func preferredColorScheme(_ scheme: ColorScheme?) -> some View { environment { env in if let scheme { env.colorScheme = scheme } } }
     public func onSubmit(of triggers: SubmitTriggers = .text, _ action: @escaping @MainActor () -> Void) -> some View {
         environment { $0._onSubmit = action }

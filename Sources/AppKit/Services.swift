@@ -907,6 +907,8 @@ public final class NSAlert: NSObject {
     public func beginSheetModal(for window: NSWindow, completionHandler: ((NSApplication.ModalResponse) -> Void)? = nil) {
         completionHandler?(runModal())
     }
+    @discardableResult
+    public func beginSheetModal(for window: NSWindow) async -> NSApplication.ModalResponse { runModal() }
 }
 
 public final class NSAlertButton {

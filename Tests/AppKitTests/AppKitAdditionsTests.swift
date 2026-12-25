@@ -291,3 +291,31 @@ final class AppKitAdditionsTests: XCTestCase {
         XCTAssertEqual(target.performed, ["doThing:"])
     }
 }
+
+@MainActor
+final class WindowButtonTests: XCTestCase {
+    private final class Closing: NSObject, NSWindowDelegate {
+        var asked = 0
+        func windowShouldClose(_ sender: NSWindow) -> Bool { asked += 1; return false }
+    }
+
+    /// Moved into a view of the app's, the buttons still act on the window.
+    func testButtonsInTheAppsOwnViewActOnTheWindow() throws {
+        let w = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                         backing: .buffered, defer: false)
+        let delegate = Closing()
+        w.delegate = delegate
+        let close = try XCTUnwrap(w.standardWindowButton(.closeButton))
+        XCTAssertTrue(close === w.standardWindowButton(.closeButton))
+        XCTAssertFalse(close === w.standardWindowButton(.miniaturizeButton))
+        XCTAssertEqual(close.frame.size, CGSize(width: 12, height: 12))
+        let rail = NSView(frame: CGRect(x: 0, y: 0, width: 40, height: 200))
+        w.contentView?.addSubview(rail)
+        rail.addSubview(close)
+        w.makeKeyAndOrderFront(nil)
+        close.performClick(nil)
+        XCTAssertEqual(delegate.asked, 1)
+        XCTAssertTrue(close.superview === rail, "the titlebar doesn't take it back")
+        w.close()
+    }
+}

@@ -58,6 +58,7 @@ struct rw_window {
 
     // A drawing pass.
     cairo_t *cr;
+    GArray *groups;               // base matrices under pushed groups
     cairo_matrix_t base;          // the pass's starting matrix
     double offset_x, offset_y;
     cairo_matrix_t transform;     // set_transform's matrix (before the offset)
@@ -90,6 +91,7 @@ gboolean rwg_child_pointer(rw_window *w, GtkWidget *child, double x, double y, i
 int rwg_vk(guint keyval);
 /// Whether a native text input in `w` has keyboard focus.
 gboolean rwg_native_text_focus(rw_window *w);
+gboolean rwg_edit_takes_key(GtkWidget *focus, guint keyval, guint keycode, GdkModifierType state);
 
 /// Converts between UTF-16 offsets and character offsets of a UTF-8 string.
 int rwg_utf16_to_chars(const char *s, int utf16);

@@ -39,6 +39,8 @@ public typealias Win32Backend = DrawnBackend
 
     var windows: [DrawnWindow] = []
     var trays: [DrawnTray] = []
+    /// Owns the menus that belong to no window; never shown.
+    var menuOwner: DrawnWindow?
     /// The scheme AppKit asked for (nil: the system's).
     var preferredScheme: ColorSchemeValue?
     private var queue: [@MainActor () -> Void] = []
@@ -52,6 +54,11 @@ public typealias Win32Backend = DrawnBackend
         Self.withCStrings(files) { paths, n in
             Self.withCStrings(aliases) { names, _ in rw_register_fonts(paths, n, names, Int32(BundledFonts.aliases.count)) }
         }
+        #if os(Windows)
+        // The app's name in menus, titles and file names: "Air", not "Air.exe".
+        let process = ProcessInfo.processInfo
+        if process.processName.lowercased().hasSuffix(".exe") { process.processName = String(process.processName.dropLast(4)) }
+        #endif
         let info = Bundle.main.infoDictionary
         rw_set_app_name(info?["CFBundleDisplayName"] as? String ?? info?["CFBundleName"] as? String ?? ProcessInfo.processInfo.processName)
         _ = rw_init(eventCallback)
@@ -275,6 +282,17 @@ public typealias Win32Backend = DrawnBackend
         return (CGFloat(lines[0]), CGFloat(lines[n - 1]))
     }
 
+    public func textRunRects(_ widget: NativeWidget, width: CGFloat?) -> [TextRunRect] {
+        let w = widget as! DrawnWidget
+        guard w.kind == .text, let p = w.label.pointer else { return [] }
+        var out = [rw_run_rect](repeating: rw_run_rect(), count: (w.props.text?.runs.count ?? 0) * 4 + 256)
+        let n = rw_text_run_rects(p, Double(width ?? 0), &out, Int32(out.count))
+        return out.prefix(Int(n)).map {
+            TextRunRect(line: Int($0.line), run: Int($0.run), rect: CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height), baseline: $0.baseline,
+                        range: Int($0.first)..<Int($0.last))
+        }
+    }
+
     public func contentInsets(_ widget: NativeWidget) -> EdgeInsetsValue {
         let w = widget as! DrawnWidget
         guard w.kind == .button else { return .zero }
@@ -298,7 +316,12 @@ public typealias Win32Backend = DrawnBackend
             let w = child as! DrawnWidget
             if let old = w.parent, old !== c { old.children.removeAll { $0 === w } }
             w.parent = c
-            w.frame = frame
+            if w.frame.size != frame.size, w.document != nil {
+                w.frame = frame
+                w.settleScroll()
+            } else {
+                w.frame = frame
+            }
             list.append(w)
             placed.insert(ObjectIdentifier(w))
         }
@@ -307,10 +330,27 @@ public typealias Win32Backend = DrawnBackend
         if let scroll = c.parent, scroll.document === c {
             c.frame = CGRect(origin: .zero, size: contentSize)
             scroll.contentSize = contentSize
-            let m = scroll.maxScroll
-            scroll.scrollOffset = CGPoint(x: min(scroll.scrollOffset.x, m.x), y: min(scroll.scrollOffset.y, m.y))
+            scroll.settleScroll()
         }
         c.invalidate()
+    }
+
+    public var animates: Bool { ProcessInfo.processInfo.environment["RUNWAY_ANIMATIONS"] != "0" }
+
+    public func setEffect(_ widget: NativeWidget, _ effect: VisualEffect) {
+        let w = widget as! DrawnWidget
+        guard w.effect != effect else { return }
+        w.clipPath = effect.clip.map { PathBox($0.elements) }
+        w.effect = effect
+        w.invalidate()
+    }
+
+    public func setPresentation(_ widget: NativeWidget, _ presentation: WidgetPresentation) {
+        let w = widget as! DrawnWidget
+        guard w.presentation != presentation else { return }
+        w.presentation = presentation
+        if !presentation.interactive { w.hitTestable = false }
+        w.invalidate()
     }
 
     public func destroy(_ widget: NativeWidget) {

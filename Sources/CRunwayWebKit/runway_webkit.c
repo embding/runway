@@ -45,6 +45,63 @@ void rw_evaluate(void *view, const char *script, rw_js_cb cb, void *ctx) {
     webkit_web_view_evaluate_javascript(WEBKIT_WEB_VIEW(view), script, -1, NULL, NULL, NULL, js_done, c);
 }
 
+static void js_async_done(GObject *source, GAsyncResult *res, gpointer data) {
+    JSCall *c = (JSCall *)data;
+    GError *e = NULL;
+    JSCValue *v = webkit_web_view_call_async_javascript_function_finish(WEBKIT_WEB_VIEW(source), res, &e);
+    if (!v) {
+        c->cb(c->ctx, NULL, e ? e->message : "JavaScript failed");
+    } else {
+        char *json = jsc_value_is_undefined(v) ? NULL : jsc_value_to_json(v, 0);
+        c->cb(c->ctx, json ? json : "null", NULL);
+        g_free(json);
+        g_object_unref(v);
+    }
+    if (e) g_error_free(e);
+    g_free(c);
+}
+
+void rw_call_async(void *view, const char *body, const char *world, rw_js_cb cb, void *ctx) {
+    JSCall *c = g_new0(JSCall, 1);
+    c->cb = cb;
+    c->ctx = ctx;
+    webkit_web_view_call_async_javascript_function(WEBKIT_WEB_VIEW(view), body, -1, NULL, world, NULL, NULL, js_async_done, c);
+}
+
+typedef struct SnapshotCtx { rw_snapshot_cb cb; void *ctx; } SnapshotCtx;
+
+static void snapshot_done(GObject *source, GAsyncResult *res, gpointer data) {
+    SnapshotCtx *s = (SnapshotCtx *)data;
+    GError *e = NULL;
+    GdkTexture *t = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(source), res, &e);
+    if (!t) {
+        s->cb(s->ctx, NULL, 0, 0, e ? e->message : "The page couldn't be captured");
+    } else {
+        int w = gdk_texture_get_width(t), h = gdk_texture_get_height(t);
+        GdkTextureDownloader *d = gdk_texture_downloader_new(t);
+        gdk_texture_downloader_set_format(d, GDK_MEMORY_R8G8B8A8_PREMULTIPLIED);
+        gsize stride = 0;
+        GBytes *bytes = gdk_texture_downloader_download_bytes(d, &stride);
+        const guchar *src = g_bytes_get_data(bytes, NULL);
+        guchar *tight = g_malloc((gsize)w * 4 * (gsize)h);
+        for (int y = 0; y < h; y++) memcpy(tight + (gsize)y * w * 4, src + (gsize)y * stride, (gsize)w * 4);
+        s->cb(s->ctx, tight, w, h, NULL);
+        g_free(tight);
+        g_bytes_unref(bytes);
+        gdk_texture_downloader_free(d);
+        g_object_unref(t);
+    }
+    if (e) g_error_free(e);
+    g_free(s);
+}
+
+void rw_snapshot(void *view, rw_snapshot_cb cb, void *ctx) {
+    SnapshotCtx *s = g_new0(SnapshotCtx, 1);
+    s->cb = cb;
+    s->ctx = ctx;
+    webkit_web_view_get_snapshot(WEBKIT_WEB_VIEW(view), WEBKIT_SNAPSHOT_REGION_VISIBLE, WEBKIT_SNAPSHOT_OPTIONS_NONE, NULL, snapshot_done, s);
+}
+
 typedef struct LoadCtx { rw_load_cb cb; void *ctx; } LoadCtx;
 
 static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, gpointer data) {
@@ -171,6 +228,8 @@ void *rw_ucm_new(void) { return NULL; }
 void rw_unref(void *o) { (void)o; }
 void *rw_webview_new(void *u, int j, int d) { (void)u; (void)j; (void)d; return NULL; }
 void rw_evaluate(void *v, const char *s, rw_js_cb cb, void *ctx) { (void)v; (void)s; cb(ctx, NULL, "Web views aren't available on this platform"); }
+void rw_call_async(void *v, const char *b, const char *w, rw_js_cb cb, void *ctx) { (void)v; (void)b; (void)w; cb(ctx, NULL, "Web views aren't available on this platform"); }
+void rw_snapshot(void *v, rw_snapshot_cb cb, void *ctx) { (void)v; cb(ctx, NULL, 0, 0, "Web views aren't available on this platform"); }
 void rw_connect_load(void *v, rw_load_cb cb, void *ctx) { (void)v; (void)cb; (void)ctx; }
 void rw_connect_policy(void *v, rw_policy_cb cb, void *ctx) { (void)v; (void)cb; (void)ctx; }
 void rw_policy_decide(void *d, int a) { (void)d; (void)a; }

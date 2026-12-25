@@ -31,6 +31,31 @@ final class AppleMacroTests: XCTestCase {
         XCTAssertTrue(out.contains("import RunwayObjC"), out)
     }
 
+    /// Darwin's `stat` has other fields than the Windows C library's.
+    func testFileStatusIsDarwins() {
+        let out = t("""
+        import Darwin
+        func size(_ path: String) -> Int64 {
+            var st = stat()
+            guard Darwin.lstat(path, &st) == 0, stat(path, &st) == 0 else { return 0 }
+            return Int64(st.st_size)
+        }
+        """)
+        assertContains(out, "var st = RunwayFoundation.stat()", "RunwayFoundation.lstat(path, &st)", ", stat(path, &st)")
+    }
+
+    /// The directories only a Mac has come from Runway's lookup.
+    func testDirectoryLookupIsRunways() {
+        let out = t("""
+        import Foundation
+        let a = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        let b = NSSearchPathForDirectoriesInDomains(.libraryDirectory, .userDomainMask, true)
+        let c = store.urls(for: item, in: folder)
+        """)
+        assertContains(out, "FileManager.default.darwinURLs(for: .libraryDirectory, in: .userDomainMask)[0]",
+                       "RunwayFoundation.NSSearchPathForDirectoriesInDomains(.libraryDirectory", "store.urls(for: item, in: folder)")
+    }
+
     func testPreviewMacroIsBlankedKeepingLines() {
         let out = t("""
         import SwiftUI

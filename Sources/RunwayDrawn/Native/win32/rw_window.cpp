@@ -89,6 +89,9 @@ int rwSend(int type, void *ctx) {
 // MARK: Theme
 
 extern "C" int rw_dark_mode(void) {
+    wchar_t forced[8];
+    DWORD n = GetEnvironmentVariableW(L"RUNWAY_COLOR_SCHEME", forced, 8);
+    if (n > 0 && n < 8) return _wcsicmp(forced, L"dark") == 0 ? 1 : 0;
     DWORD value = 1, size = sizeof(value);
     LSTATUS s = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                              L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size);
@@ -429,6 +432,10 @@ extern "C" void rw_window_set_position(rw_window *w, double x, double y) {
     w->placed = true;
     double s = w->scale();
     SetWindowPos(w->hwnd, nullptr, (int)lround(x * s), (int)lround(y * s), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+extern "C" void rw_window_set_minimized(rw_window *w, int minimized) {
+    if (w && w->hwnd && !w->popup) ShowWindow(w->hwnd, minimized ? SW_MINIMIZE : SW_RESTORE);
 }
 
 extern "C" void rw_window_show(rw_window *w) {

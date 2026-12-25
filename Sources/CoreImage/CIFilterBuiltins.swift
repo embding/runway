@@ -423,6 +423,22 @@ final class _CICheckerboardGeneratorFilter: CIFilter, CICheckerboardGenerator, @
     }
 }
 
+public protocol CIQRCodeGenerator: CIFilterProtocol {
+    var message: Data { get set }
+    /// "L", "M", "Q" or "H".
+    var correctionLevel: String { get set }
+}
+final class _CIQRCodeGeneratorFilter: CIFilter, CIQRCodeGenerator, @unchecked Sendable {
+    var message: Data {
+        get { values["inputMessage"] as? Data ?? Data() }
+        set { values["inputMessage"] = newValue }
+    }
+    var correctionLevel: String {
+        get { values["inputCorrectionLevel"] as? String ?? "M" }
+        set { values["inputCorrectionLevel"] = newValue }
+    }
+}
+
 public protocol CIBlendWithMask: CIFilterProtocol {
     var inputImage: CIImage? { get set }
     var backgroundImage: CIImage? { get set }
@@ -682,6 +698,7 @@ extension CIFilter {
     public static func roundedRectangleGenerator() -> CIFilter & CIRoundedRectangleGenerator { _CIRoundedRectangleGeneratorFilter(builtin: "CIRoundedRectangleGenerator") }
     public static func randomGenerator() -> CIFilter & CIRandomGenerator { _CIRandomGeneratorFilter(builtin: "CIRandomGenerator") }
     public static func checkerboardGenerator() -> CIFilter & CICheckerboardGenerator { _CICheckerboardGeneratorFilter(builtin: "CICheckerboardGenerator") }
+    public static func qrCodeGenerator() -> CIFilter & CIQRCodeGenerator { _CIQRCodeGeneratorFilter(builtin: "CIQRCodeGenerator") }
     public static func blendWithMask() -> CIFilter & CIBlendWithMask { _CIBlendWithMaskFilter(builtin: "CIBlendWithMask") }
     public static func blendWithAlphaMask() -> CIFilter & CIBlendWithAlphaMask { _CIBlendWithAlphaMaskFilter(builtin: "CIBlendWithAlphaMask") }
     public static func sourceOverCompositing() -> CIFilter & CISourceOverCompositing { _CISourceOverCompositingFilter(builtin: "CISourceOverCompositing") }

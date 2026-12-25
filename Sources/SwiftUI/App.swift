@@ -12,7 +12,7 @@
 @_exported @_spi(Runway) import UIKit
 import RunwayCore
 import RunwayPlatform
-import AppKit
+@_spi(Runway) import AppKit
 
 // MARK: App
 
@@ -164,6 +164,7 @@ public struct MenuBarExtra<Label: View, Content: View>: Scene, PrimitiveScene {
     var systemImage: String?
     var image: String?
     var isInserted: Binding<Bool>?
+    var label: MenuBarExtraLabel?
     public init(_ title: String, systemImage: String, @ViewBuilder content: @escaping () -> Content) where Label == SwiftUI.Label<Text, Image> {
         self.title = title; self.content = content; self.systemImage = systemImage
     }
@@ -183,16 +184,21 @@ public struct MenuBarExtra<Label: View, Content: View>: Scene, PrimitiveScene {
         self.title = title; self.content = content; self.image = image; self.isInserted = isInserted
     }
     public init(@ViewBuilder content: @escaping () -> Content, @ViewBuilder label: () -> Label) {
-        self.title = ""; self.content = content
+        self.title = ""; self.content = content; self.label = Self.parts(label())
     }
     public init(isInserted: Binding<Bool>, @ViewBuilder content: @escaping () -> Content, @ViewBuilder label: () -> Label) {
-        self.title = ""; self.content = content; self.isInserted = isInserted
+        self.title = ""; self.content = content; self.isInserted = isInserted; self.label = Self.parts(label())
+    }
+    private static func parts(_ label: Label) -> MenuBarExtraLabel {
+        MenuBarExtraLabel(image: { (label as? Image)?.platformImage ?? (label as? SwiftUI.Label<Text, Image>)?.icon.platformImage },
+                          title: { $0.labelText(label) })
     }
     func collect(into registry: SceneRegistry) {
         let c = content
         let id = "menubar." + (title.isEmpty ? "\(registry.extras.count)" : title)
         registry.add(SceneSpec(id: id, kind: .menuBarExtra, title: title, resizability: .contentSize, content: { AnyView(VStack(alignment: .leading, spacing: 4) { c() }.padding(10)) }))
-        registry.extras.append(MenuBarExtraSpec(id: id, title: title, systemImage: systemImage, image: image, isInserted: isInserted))
+        registry.extras.append(MenuBarExtraSpec(id: id, title: title, systemImage: systemImage, image: image, isInserted: isInserted, label: label,
+                                                items: { MenuItems.collect(c(), $0) }))
     }
 }
 
@@ -202,35 +208,18 @@ struct MenuBarExtraSpec {
     let systemImage: String?
     let image: String?
     let isInserted: Binding<Bool>?
+    var label: MenuBarExtraLabel?
+    /// The content as menu items (the default style).
+    var items: @MainActor (ResolveContext) -> [MenuItemSpec] = { _ in [] }
+    var style = MenuBarExtraStyle.automatic
 }
-
-public struct MenuBarExtraStyle: Sendable { public static let menu = MenuBarExtraStyle(), window = MenuBarExtraStyle(), automatic = MenuBarExtraStyle() }
 
 public enum WindowResizability: Sendable { case automatic, contentSize, contentMinSize }
-
-public struct Commands {}
-public struct CommandGroup<Content: View> {
-    public init(replacing: CommandGroupPlacement, @ViewBuilder addition: () -> Content) {}
-    public init(after: CommandGroupPlacement, @ViewBuilder addition: () -> Content) {}
-    public init(before: CommandGroupPlacement, @ViewBuilder addition: () -> Content) {}
-}
-public struct CommandMenu<Content: View> {
-    public init(_ name: String, @ViewBuilder content: () -> Content) {}
-}
-public struct CommandGroupPlacement: Sendable {
-    public static let appInfo = Self(), appSettings = Self(), appTermination = Self(), newItem = Self(), saveItem = Self()
-    public static let importExport = Self(), printItem = Self(), undoRedo = Self(), pasteboard = Self(), textEditing = Self()
-    public static let toolbar = Self(), sidebar = Self(), windowSize = Self(), windowArrangement = Self(), help = Self(), singleWindowList = Self()
-}
-@resultBuilder public enum CommandsBuilder {
-    public static func buildBlock(_ parts: Any...) -> Commands { Commands() }
-}
 
 extension Scene {
     public func defaultSize(width: CGFloat, height: CGFloat) -> some Scene { SceneModifier(base: self) { $0.defaultSize = CGSize(width: width, height: height) } }
     public func defaultSize(_ size: CGSize) -> some Scene { defaultSize(width: size.width, height: size.height) }
     public func windowResizability(_ r: WindowResizability) -> some Scene { SceneModifier(base: self) { $0.resizability = r } }
-    public func commands(@CommandsBuilder content: () -> Commands) -> some Scene { self }
     public func windowStyle<S: WindowStyle>(_ style: S) -> some Scene { self }
     public func windowToolbarStyle<S: WindowToolbarStyle>(_ style: S) -> some Scene { self }
     public func defaultPosition(_ p: UnitPoint) -> some Scene { self }
@@ -306,7 +295,8 @@ extension EnvironmentValues {
     static let shared = SceneRegistry()
     var specs: [SceneSpec] = []
     var extras: [MenuBarExtraSpec] = []
-    private var statusItems: [NSStatusItem] = []
+    let mainMenu = SceneMenu()
+    private var statusItems: [String: MenuBarExtraItem] = [:]
     private var open: [String: WindowHost] = [:]
     private var appHost: ViewHost?
     private var counter = 0
@@ -323,7 +313,16 @@ extension EnvironmentValues {
         appHost = h
         specs.removeAll()
         extras.removeAll()
+        mainMenu.sources.removeAll()
         collect(app.body)
+        guard mobileProfile == nil else { return }
+        mainMenu.hasSettings = specs.contains { $0.kind == .settings }
+        mainMenu.hasWindowGroup = specs.contains { $0.kind == .group }
+        mainMenu.openSettings = { [weak self] in self?.openSettings() }
+        mainMenu.openNewWindow = { [weak self] in
+            if let self, let group = self.specs.first(where: { $0.kind == .group }) { self.show(group) }
+        }
+        mainMenu.install()
     }
 
     func collect<S: Scene>(_ scene: S) {
@@ -337,20 +336,26 @@ extension EnvironmentValues {
     /// bar extra gets its status item. Settings (and an app with nothing
     /// but menu bar extras) open no window, as on the Mac.
     func openInitial() {
-        for extra in extras where extra.isInserted?.wrappedValue ?? true {
-            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-            if let symbol = extra.systemImage { item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: extra.title) }
-            else if let name = extra.image { item.button?.image = NSImage(named: name) }
-            if item.button?.image == nil { item.button?.title = extra.title }
-            item.button?.toolTip = extra.title
+        updateExtras()
+        if let first = specs.first(where: { $0.kind == .group || $0.kind == .single }) { show(first) }
+    }
+
+    /// Adds and removes status items as their extras' `isInserted` says, and follows it.
+    private func updateExtras() {
+        let inserted = withObservationTracking { extras.filter { $0.isInserted?.wrappedValue ?? true } } onChange: { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.updateExtras() } }
+        }
+        for extra in inserted where statusItems[extra.id] == nil {
             let id = extra.id
-            item.button?.handler = { [weak self] _ in
+            statusItems[id] = MenuBarExtraItem(extra) { [weak self] in
                 guard let self else { return }
                 if self.open[id] != nil { self.close(id: id) } else { self.open(id: id) }
             }
-            statusItems.append(item)
         }
-        if let first = specs.first(where: { $0.kind == .group || $0.kind == .single }) { show(first) }
+        for (id, item) in statusItems where !inserted.contains(where: { $0.id == id }) {
+            NSStatusBar.system.removeStatusItem(item.item)
+            statusItems[id] = nil
+        }
     }
 
     func open(id: String) {
@@ -367,19 +372,24 @@ extension EnvironmentValues {
         if let id = spec.id, spec.kind != .group { key = id } else { counter += 1; key = (spec.id ?? "window") + "#\(counter)" }
         if let w = open[key] { w.window.show(); return }
         let profile = spec.kind == .group || spec.kind == .single ? mobileProfile : nil
+        var environment = profile?.environment ?? EnvironmentValues()
+        if spec.kind == .settings { environment[SettingsTabsKey.self] = true }
         let host = WindowHost(title: spec.title, view: spec.content(), size: spec.defaultSize ?? profile?.size,
-                              sizedToContent: spec.resizability == .contentSize, environment: profile?.environment ?? EnvironmentValues())
+                              sizedToContent: spec.resizability == .contentSize, environment: environment)
         host.onClose = { [weak self] in
             self?.open[key] = nil
             // An app with status items lives on without windows.
             if self?.open.isEmpty == true, NSStatusBar.system.items.isEmpty { Runway.backend.quit() }
         }
         host.extraKeys = { [weak self] key in
+            if key.command, let menu = NSApplication.shared.mainMenu, menu.performKeyEquivalent(key) { return true }
             if key.command, key.key == "," { self?.openSettings(); return true }
             if key.command, key.key == "q" { Runway.backend.quit(); return true }
             return false
         }
         open[key] = host
+        // An app that declares commands gets its menu bar in the window.
+        if !mainMenu.sources.isEmpty, profile == nil { MenuBar.install(on: host.window) }
         host.window.show()
     }
 }
@@ -867,7 +877,7 @@ extension NSViewRepresentable where Coordinator == Void {
 public struct NSViewRepresentableContext<R: NSViewRepresentable> {
     public let coordinator: R.Coordinator
     public var environment: EnvironmentValues
-    public var transaction: Transaction { Transaction() }
+    public var transaction: Transaction { .current ?? Transaction() }
 }
 
 /// A view controller in a SwiftUI hierarchy: its view is hosted like an
@@ -894,7 +904,7 @@ extension NSViewControllerRepresentable where Coordinator == Void {
 public struct NSViewControllerRepresentableContext<R: NSViewControllerRepresentable> {
     public let coordinator: R.Coordinator
     public var environment: EnvironmentValues
-    public var transaction: Transaction { Transaction() }
+    public var transaction: Transaction { .current ?? Transaction() }
 }
 
 /// The NSViewRepresentable an NSViewControllerRepresentable resolves through.

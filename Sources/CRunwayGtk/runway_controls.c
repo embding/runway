@@ -122,6 +122,8 @@ struct RunwayStatusItem {
     guint name_id, item_reg, menu_reg;
     char *id, *title, *icon, *tooltip;
     gboolean visible;
+    unsigned char *argb;   // big-endian ARGB, as the protocol wants it
+    int argb_size;
     SIItem *items;
     int count;
     guint revision;
@@ -136,6 +138,7 @@ static const char *sni_xml =
     "<property name='Title' type='s' access='read'/>"
     "<property name='Status' type='s' access='read'/>"
     "<property name='IconName' type='s' access='read'/>"
+    "<property name='IconPixmap' type='a(iiay)' access='read'/>"
     "<property name='ToolTip' type='(sa(iiay)ss)' access='read'/>"
     "<property name='ItemIsMenu' type='b' access='read'/>"
     "<property name='Menu' type='o' access='read'/>"
@@ -173,7 +176,15 @@ static GVariant *sni_get(GDBusConnection *c, const char *sender, const char *pat
     if (!strcmp(prop, "Id")) return g_variant_new_string(s->id);
     if (!strcmp(prop, "Title")) return g_variant_new_string(s->title);
     if (!strcmp(prop, "Status")) return g_variant_new_string(s->visible ? "Active" : "Passive");
-    if (!strcmp(prop, "IconName")) return g_variant_new_string(s->icon);
+    if (!strcmp(prop, "IconName")) return g_variant_new_string(s->argb ? "" : s->icon);
+    if (!strcmp(prop, "IconPixmap")) {
+        GVariantBuilder px;
+        g_variant_builder_init(&px, G_VARIANT_TYPE("a(iiay)"));
+        if (s->argb)
+            g_variant_builder_add(&px, "(ii@ay)", s->argb_size, s->argb_size,
+                                  g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, s->argb, (gsize)s->argb_size * s->argb_size * 4, 1));
+        return g_variant_builder_end(&px);
+    }
     if (!strcmp(prop, "ItemIsMenu")) return g_variant_new_boolean(FALSE);
     if (!strcmp(prop, "Menu")) return g_variant_new_object_path("/MenuBar");
     if (!strcmp(prop, "ToolTip")) {
@@ -326,6 +337,22 @@ void runway_status_item_set(RunwayStatusItem *s, const char *title, const char *
     if (status) emit(s, "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewStatus", g_variant_new("(s)", visible ? "Active" : "Passive"));
 }
 
+void runway_status_item_set_pixels(RunwayStatusItem *s, const unsigned char *rgba, int size) {
+    if (!s) return;
+    g_clear_pointer(&s->argb, g_free);
+    s->argb_size = 0;
+    if (rgba && size > 0) {
+        gsize n = (gsize)size * size;
+        s->argb = g_malloc(n * 4);
+        s->argb_size = size;
+        for (gsize i = 0; i < n; i++) {
+            s->argb[i * 4] = rgba[i * 4 + 3];
+            memcpy(s->argb + i * 4 + 1, rgba + i * 4, 3);
+        }
+    }
+    emit(s, "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewIcon", NULL);
+}
+
 void runway_status_item_set_menu(RunwayStatusItem *s, const char *const *titles, const int *kinds,
                                  const gboolean *enabled, const gboolean *checked, int count) {
     if (!s) return;
@@ -354,7 +381,7 @@ void runway_status_item_free(RunwayStatusItem *s) {
     g_dbus_connection_unregister_object(s->bus, s->menu_reg);
     for (int i = 0; i < s->count; i++) g_free(s->items[i].title);
     g_free(s->items);
-    g_free(s->id); g_free(s->title); g_free(s->icon); g_free(s->tooltip); g_free(s->bus_name);
+    g_free(s->id); g_free(s->title); g_free(s->icon); g_free(s->tooltip); g_free(s->bus_name); g_free(s->argb);
     g_object_unref(s->bus);
     g_free(s);
 }

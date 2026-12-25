@@ -94,15 +94,20 @@ let package = Package(
         .target(name: "ImageIO", dependencies: [
             "CoreGraphics", "RunwayFoundation", "UniformTypeIdentifiers",
             .target(name: "CGdkPixbuf", condition: linux),
+            .target(name: "CRunwayWIC", condition: .when(platforms: [.windows])),
+        ]),
+        .target(name: "CRunwayWIC", linkerSettings: [
+            .linkedLibrary("ole32", .when(platforms: [.windows])), .linkedLibrary("windowscodecs", .when(platforms: [.windows])),
         ]),
         .target(name: "UniformTypeIdentifiers"),
         .target(name: "NaturalLanguage"),
         .target(name: "ServiceManagement", dependencies: ["RunwayFoundation"]),
         .target(name: "Security", dependencies: ["RunwayFoundation"]),
-        .target(name: "CryptoKit"),
+        .target(name: "CRunwayCrypto", cSettings: [.unsafeFlags(["-O2"])], linkerSettings: [.linkedLibrary("bcrypt", .when(platforms: [.windows]))]),
+        .target(name: "CryptoKit", dependencies: ["CRunwayCrypto"]),
         // Umbrella and platform modules with Apple's names.
         .target(name: "Cocoa", dependencies: ["AppKit"]),
-        .target(name: "Darwin"),
+        .target(name: "Darwin", dependencies: ["RunwayFoundation"]),
 
         // The build tool.
         .executableTarget(name: "runway"),
@@ -254,7 +259,7 @@ let systemFrameworks: [(name: String, dependencies: [Target.Dependency])] = [
     ("Carbon", ["CoreServices", "ApplicationServices", "RunwayX11"]),
     ("IOKit", ["RunwayCF", "RunwayDBus"]),
     ("SystemConfiguration", ["RunwayCF", "RunwayNet"]),
-    ("Network", ["RunwayNet"]),
+    ("Network", ["RunwayNet", "RunwayFoundation"]),
     ("LocalAuthentication", []),
     ("CoreLocation", []),
     ("StoreKit", []),
@@ -317,7 +322,7 @@ package.targets.first { $0.name == "SwiftUI" }?.dependencies.append("Combine")
 package.targets.first { $0.name == "AppKit" }?.dependencies.append("ApplicationServices")
 // `import Cocoa`/`import AppKit` bring these along on a Mac (through AppKit's and Core Graphics' own imports).
 package.targets.first { $0.name == "AppKit" }?.dependencies += ["IOKit", "Security", "CoreServices", "CoreImage"]
-package.targets.first { $0.name == "RunwayFoundation" }?.dependencies.append(.target(name: "RunwayDistributedNotifications", condition: linux))
+package.targets.first { $0.name == "RunwayFoundation" }?.dependencies.append("RunwayDistributedNotifications")
 
 // MARK: - AppKit's standard controls: demo and tests
 // The controls themselves live in the AppKit target (Button.swift,
@@ -361,6 +366,8 @@ let corpusFrameworks: [(name: String, dependencies: [Target.Dependency])] = [
     ("CoreAudio", ["CoreMedia", "RunwayFoundation"]),
     ("AudioToolbox", ["CoreAudio", "RunwayFoundation"]),
     ("System", []),
+    // PDF documents: text and boxes in Swift, pages drawn by the platform (Sources/CoreGraphics/PDF.swift).
+    ("PDFKit", ["AppKit", "CoreGraphics"]),
 ]
 // Spelled out (tools read the product list from this file).
 package.products += [
@@ -378,10 +385,14 @@ package.products += [
     .library(name: "CoreAudio", targets: ["CoreAudio"]),
     .library(name: "AudioToolbox", targets: ["AudioToolbox"]),
     .library(name: "System", targets: ["System"]),
+    .library(name: "PDFKit", targets: ["PDFKit"]),
+    .library(name: "SQLite3", targets: ["SQLite3"]),
 ]
+// SQLite itself, compiled in (see runway_sqlite.c); optimized in debug builds too.
+package.targets.append(.target(name: "SQLite3", exclude: ["amalgamation"], cSettings: [.unsafeFlags(["-O2", "-w"])]))
 package.targets += corpusFrameworks.map { .target(name: $0.name, dependencies: $0.dependencies) }
 package.targets += [
-    .testTarget(name: "CorpusFrameworkTests", dependencies: corpusFrameworks.map { .target(name: $0.name) } + ["SwiftUI", "RunwayFoundation", "Security", "ServiceManagement", "CoreGraphics"],
+    .testTarget(name: "CorpusFrameworkTests", dependencies: corpusFrameworks.map { .target(name: $0.name) } + ["SwiftUI", "RunwayFoundation", "Security", "ServiceManagement", "CoreGraphics", "SQLite3"],
                 path: "Tests/CorpusFrameworkTests"),
 ]
 // SwiftUI re-exports CoreTransferable (Transferable, drop destinations, ShareLink).

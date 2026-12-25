@@ -84,9 +84,50 @@ open class NSStatusItem: NSObject {
         var s = StatusItemSpec()
         s.title = button?.title ?? ""
         if let img = button?.image, case let .symbol(name) = img.imageSource { s.symbol = name }
+        s.icon = button?.image.flatMap(Self.icon)
         s.tooltip = button?.toolTip
         s.visible = isVisible
         return s
+    }
+
+    /// The image fitted in a square twice the menu bar's icon size.
+    private static func icon(_ image: NSImage) -> StatusItemSpec.Icon? {
+        let side = 44
+        guard let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        var template = image.isTemplate
+        if let bitmap = image.decoded, bitmap.width > 0, bitmap.height > 0 {
+            let k = CGFloat(side) / CGFloat(max(bitmap.width, bitmap.height))
+            let w = CGFloat(bitmap.width) * k, h = CGFloat(bitmap.height) * k
+            ctx.interpolationQuality = .high
+            ctx.draw(bitmap, in: CGRect(x: (CGFloat(side) - w) / 2, y: (CGFloat(side) - h) / 2, width: w, height: h))
+        } else if case let .symbol(name) = image.imageSource, let shapes = SymbolPaths.shapes(name) {
+            template = true
+            // The art's 24-unit grid, y down.
+            ctx.translateBy(x: 4, y: CGFloat(side) - 4)
+            ctx.scaleBy(x: CGFloat(side - 8) / 24, y: -CGFloat(side - 8) / 24)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            for s in shapes {
+                let path = CGMutablePath()
+                for e in s.elements {
+                    switch e {
+                    case let .move(p): path.move(to: p)
+                    case let .line(p): path.addLine(to: p)
+                    case let .quad(p, c): path.addQuadCurve(to: p, control: c)
+                    case let .curve(p, a, b): path.addCurve(to: p, control1: a, control2: b)
+                    case .close: path.closeSubpath()
+                    }
+                }
+                ctx.setBlendMode(s.knockout ? .clear : .normal)
+                if s.fill { ctx.addPath(path); ctx.fillPath() }
+                if s.stroke { ctx.addPath(path); ctx.setLineWidth(s.strokeWidth); ctx.strokePath() }
+            }
+        } else {
+            return nil
+        }
+        guard let drawn = ctx.makeImage() else { return nil }
+        return StatusItemSpec.Icon(size: side, rgba: drawn.pixels, isTemplate: template)
     }
 
     /// The tray's menu, from `menu`, asking its delegate to update first.
@@ -111,7 +152,7 @@ open class NSStatusItem: NSObject {
         } else if let n = native {
             ak.updateStatusItem(n, spec)
         }
-        if native == nil { StatusItemStrip.shared.setNeedsUpdate() }
+        if native == nil { StatusItemStrip.shared.setNeedsUpdate() } else { StatusItemStrip.shared.clickForEnvironment() }
     }
 
     func removeNative() {
@@ -205,14 +246,21 @@ open class NSStatusBarButton: NSButton {
         }
         window?.setContentSize(CGSize(width: width, height: height))
         window?.orderFront(nil)
-        // RUNWAY_STATUS_ITEM_CLICK=n: click the nth item shortly after it
-        // appears (screenshots and checks of menu-bar apps, whose windows
-        // open from their status item).
-        if !clickedForEnvironment, let n = ProcessInfo.processInfo.environment["RUNWAY_STATUS_ITEM_CLICK"].flatMap(Int.init), items.indices.contains(n) {
-            clickedForEnvironment = true
-            let item = items[n]
-            let view = self.view(for: item)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { item.clicked(in: view) } }
+        clickForEnvironment()
+    }
+
+    /// RUNWAY_STATUS_ITEM_CLICK=n: click the nth item shortly after it
+    /// appears, in the tray or here (screenshots and checks of menu-bar
+    /// apps, whose windows open from their status item).
+    func clickForEnvironment() {
+        guard !clickedForEnvironment, let n = ProcessInfo.processInfo.environment["RUNWAY_STATUS_ITEM_CLICK"].flatMap(Int.init) else { return }
+        clickedForEnvironment = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            MainActor.assumeIsolated {
+                let items = NSStatusBar.system.items.filter(\.isVisible)
+                guard items.indices.contains(n) else { return }
+                items[n].clicked(in: items[n].isShownInTray ? items[n].button ?? NSView() : self.view(for: items[n]))
+            }
         }
     }
     private var clickedForEnvironment = false

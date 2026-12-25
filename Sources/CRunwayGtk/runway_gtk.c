@@ -164,6 +164,136 @@ static void filter_backdrop(GPtrArray *preceding, const RunwayRect *rect,
     g_ptr_array_add(preceding, result);
 }
 
+// MARK: Visual effects and animation
+
+static GQuark effect_quark(void) {
+    static GQuark q = 0;
+    if (!q) q = g_quark_from_static_string("runway-effect");
+    return q;
+}
+static GQuark presentation_quark(void) {
+    static GQuark q = 0;
+    if (!q) q = g_quark_from_static_string("runway-presentation");
+    return q;
+}
+
+static void effect_free(gpointer p) {
+    RunwayEffect *e = p;
+    if (e->clip_path) gsk_path_unref(e->clip_path);
+    g_free(e);
+}
+
+static void queue_effect_draw(GtkWidget *w) {
+    GtkWidget *parent = gtk_widget_get_parent(w);
+    if (parent) gtk_widget_queue_draw(parent);
+}
+
+void runway_widget_set_effect(GtkWidget *w, const RunwayEffect *effect) {
+    if (effect) {
+        RunwayEffect *copy = g_new(RunwayEffect, 1);
+        *copy = *effect;
+        g_object_set_qdata_full(G_OBJECT(w), effect_quark(), copy, effect_free);
+    } else {
+        g_object_set_qdata(G_OBJECT(w), effect_quark(), NULL);
+    }
+    queue_effect_draw(w);
+}
+
+void runway_widget_set_presentation(GtkWidget *w, const RunwayPresentation *presentation) {
+    if (presentation) {
+        RunwayPresentation *copy = g_new(RunwayPresentation, 1);
+        *copy = *presentation;
+        g_object_set_qdata_full(G_OBJECT(w), presentation_quark(), copy, g_free);
+    } else {
+        g_object_set_qdata(G_OBJECT(w), presentation_quark(), NULL);
+    }
+    queue_effect_draw(w);
+}
+
+int runway_animations_enabled(void) {
+    gboolean on = TRUE;
+    GtkSettings *settings = gtk_settings_get_default();
+    if (settings) g_object_get(settings, "gtk-enable-animations", &on, NULL);
+    return on;
+}
+
+GskPath *runway_path_from_ops(const float *v, int count) {
+    GskPathBuilder *b = gsk_path_builder_new();
+    for (int i = 0; i < count;) {
+        switch ((int)v[i++]) {
+        case 0: gsk_path_builder_move_to(b, v[i], v[i + 1]); i += 2; break;
+        case 1: gsk_path_builder_line_to(b, v[i], v[i + 1]); i += 2; break;
+        case 2: gsk_path_builder_quad_to(b, v[i], v[i + 1], v[i + 2], v[i + 3]); i += 4; break;
+        case 3: gsk_path_builder_cubic_to(b, v[i], v[i + 1], v[i + 2], v[i + 3], v[i + 4], v[i + 5]); i += 6; break;
+        default: gsk_path_builder_close(b); break;
+        }
+    }
+    return gsk_path_builder_free_to_path(b);
+}
+
+static void transform_about(GtkSnapshot *s, const float *m, float x, float y) {
+    gtk_snapshot_translate(s, &GRAPHENE_POINT_INIT(x, y));
+    GskTransform *t = gsk_transform_new();
+    graphene_matrix_t matrix;
+    graphene_matrix_init_from_2d(&matrix, m[0], m[1], m[2], m[3], m[4], m[5]);
+    if (m[1] == 0 && m[2] == 0) {
+        // Kept as a plain 2D transform, which the renderers draw directly.
+        t = gsk_transform_translate(t, &GRAPHENE_POINT_INIT(m[4], m[5]));
+        t = gsk_transform_scale(t, m[0], m[3]);
+    } else {
+        t = gsk_transform_matrix(t, &matrix);
+    }
+    gtk_snapshot_transform(s, t);
+    gsk_transform_unref(t);
+    gtk_snapshot_translate(s, &GRAPHENE_POINT_INIT(-x, -y));
+}
+
+static void snapshot_child(GtkWidget *canvas, GtkWidget *c, GtkSnapshot *s) {
+    RunwayPresentation *p = g_object_get_qdata(G_OBJECT(c), presentation_quark());
+    RunwayEffect *e = g_object_get_qdata(G_OBJECT(c), effect_quark());
+    if ((!p && !e) || !gtk_widget_get_visible(c)) { gtk_widget_snapshot_child(canvas, c, s); return; }
+    RunwayRect *r = g_object_get_qdata(G_OBJECT(c), rect_quark());
+    float x = r ? r->x : 0, y = r ? r->y : 0;
+    int layers = 0;
+    if (p && p->opacity <= 0.002) return;
+    if (e && e->opacity <= 0.002) return;
+    gtk_snapshot_save(s);
+    if (p) transform_about(s, p->matrix, x, y);
+    if (e && e->has_matrix) transform_about(s, e->matrix, x, y);
+    double opacity = (p ? p->opacity : 1) * (e ? e->opacity : 1);
+    if (opacity < 0.999) { gtk_snapshot_push_opacity(s, opacity); layers++; }
+    if (e && e->blur > 0) { gtk_snapshot_push_blur(s, e->blur * 2); layers++; }
+    if (e && e->has_color) {
+        graphene_matrix_t m;
+        graphene_vec4_t offset;
+        float v[16] = { 0 };
+        // GSK multiplies row vectors: its rows are our columns.
+        for (int row = 0; row < 3; row++) for (int col = 0; col < 3; col++) v[col * 4 + row] = e->color[row * 3 + col];
+        v[15] = 1;
+        graphene_matrix_init_from_float(&m, v);
+        graphene_vec4_init(&offset, e->color_offset, e->color_offset, e->color_offset, 0);
+        gtk_snapshot_push_color_matrix(s, &m, &offset);
+        layers++;
+    }
+    if (e && e->shadow.color.alpha > 0) { gtk_snapshot_push_shadow(s, &e->shadow, 1); layers++; }
+    if (e && e->clips) {
+        if (e->clip_path) {
+            gtk_snapshot_translate(s, &GRAPHENE_POINT_INIT(x, y));
+            gtk_snapshot_push_fill(s, e->clip_path, GSK_FILL_RULE_WINDING);
+            gtk_snapshot_translate(s, &GRAPHENE_POINT_INIT(-x, -y));
+        } else {
+            GskRoundedRect clip;
+            graphene_rect_t bounds = GRAPHENE_RECT_INIT(x + e->clip[0], y + e->clip[1], e->clip[2], e->clip[3]);
+            gsk_rounded_rect_init_from_rect(&clip, &bounds, e->clip_radius);
+            gtk_snapshot_push_rounded_clip(s, &clip);
+        }
+        layers++;
+    }
+    gtk_widget_snapshot_child(canvas, c, s);
+    while (layers--) gtk_snapshot_pop(s);
+    gtk_snapshot_restore(s);
+}
+
 static void snapshot_prefix(GtkSnapshot *snapshot, GPtrArray *preceding) {
     for (guint i = 0; i < preceding->len; i++) gtk_snapshot_append_node(snapshot, preceding->pdata[i]);
 }
@@ -203,7 +333,7 @@ static void runway_canvas_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
             }
         }
         if (!preceding) {
-            gtk_widget_snapshot_child(widget, c, snapshot);
+            snapshot_child(widget, c, snapshot);
             continue;
         }
         RunwayBackdrop *effect = widget_backdrop(c);
@@ -213,14 +343,14 @@ static void runway_canvas_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
             if (--backdrop_count == 0) {
                 snapshot_prefix(snapshot, preceding);
                 g_clear_pointer(&preceding, g_ptr_array_unref);
-                gtk_widget_snapshot_child(widget, c, snapshot);
+                snapshot_child(widget, c, snapshot);
                 continue;
             }
         }
         // Reuse each child's render node for the original canvas and for any
         // following backdrop. Foreground widgets never enter their own blur.
         GtkSnapshot *child_snapshot = gtk_snapshot_new();
-        gtk_widget_snapshot_child(widget, c, child_snapshot);
+        snapshot_child(widget, c, child_snapshot);
         GskRenderNode *node = gtk_snapshot_free_to_node(child_snapshot);
         if (node) g_ptr_array_add(preceding, node);
     }
@@ -898,26 +1028,29 @@ void runway_restore_tooltips(GSList *list) {
 /* A label's first and last baselines (from its top, in points) when laid out
    `width` points wide (-1: its natural width): GTK's measured baseline for
    the first line, and Pango's line positions for the distance to the last. */
+/* A copy of a label's layout as it is at `width`. */
+static PangoLayout *label_layout(GtkWidget *w, int width) {
+    PangoLayout *layout = pango_layout_copy(gtk_label_get_layout(GTK_LABEL(w)));
+    pango_layout_set_width(layout, -1);
+    if (width >= 0) {
+        int mw = 0, nw = 0;
+        gtk_widget_measure(w, GTK_ORIENTATION_HORIZONTAL, -1, &mw, &nw, NULL, NULL);
+        // The layout's width is the label's less its padding and border.
+        PangoRectangle ink, logical;
+        pango_layout_get_pixel_extents(layout, &ink, &logical);
+        int chrome = nw - logical.width;
+        if (chrome < 0) chrome = 0;
+        pango_layout_set_width(layout, (width - chrome) * PANGO_SCALE);
+    }
+    return layout;
+}
+
 int runway_label_baselines(GtkWidget *w, int width, double *first, double *last) {
     if (!GTK_IS_LABEL(w)) return 0;
     int min = 0, nat = 0, min_base = -1, nat_base = -1;
     gtk_widget_measure(w, GTK_ORIENTATION_VERTICAL, width, &min, &nat, &min_base, &nat_base);
     if (nat_base < 0) return 0;
-    PangoLayout *layout = pango_layout_copy(gtk_label_get_layout(GTK_LABEL(w)));
-    if (width >= 0) {
-        int mw = 0, nw = 0;
-        gtk_widget_measure(w, GTK_ORIENTATION_HORIZONTAL, -1, &mw, &nw, NULL, NULL);
-        // The layout's width is the label's less its padding and border.
-        int chrome = nw - 0;
-        PangoRectangle ink, logical;
-        pango_layout_set_width(layout, -1);
-        pango_layout_get_pixel_extents(layout, &ink, &logical);
-        chrome = nw - logical.width;
-        if (chrome < 0) chrome = 0;
-        pango_layout_set_width(layout, (width - chrome) * PANGO_SCALE);
-    } else {
-        pango_layout_set_width(layout, -1);
-    }
+    PangoLayout *layout = label_layout(w, width);
     PangoLayoutIter *it = pango_layout_get_iter(layout);
     int base0 = pango_layout_iter_get_baseline(it);
     int baseN = base0;
@@ -927,6 +1060,44 @@ int runway_label_baselines(GtkWidget *w, int width, double *first, double *last)
     *first = nat_base;
     *last = nat_base + (double)(baseN - base0) / PANGO_SCALE;
     return 1;
+}
+
+int runway_layout_run_rects(PangoLayout *layout, const int *ends, int runs, int line_limit, runway_run_rect *out, int max) {
+    int count = 0, line_no = 0;
+    PangoLayoutIter *it = pango_layout_get_iter(layout);
+    do {
+        if (line_limit > 0 && line_no >= line_limit) break;
+        PangoLayoutLine *line = pango_layout_iter_get_line_readonly(it);
+        PangoRectangle logical;
+        pango_layout_iter_get_line_extents(it, NULL, &logical);
+        double baseline = (double)pango_layout_iter_get_baseline(it) / PANGO_SCALE;
+        int line_start = line->start_index, line_end = line->start_index + line->length, start = 0;
+        for (int r = 0; r < runs; r++) {
+            int run_start = start, a = MAX(start, line_start), b = MIN(ends[r], line_end);
+            start = ends[r];
+            if (a >= b) continue;
+            const char *text = pango_layout_get_text(layout);
+            int first = (int)g_utf8_strlen(text + run_start, a - run_start), last = first + (int)g_utf8_strlen(text + a, b - a);
+            int *ranges = NULL, n = 0;
+            pango_layout_line_get_x_ranges(line, a, b, &ranges, &n);
+            for (int i = 0; i < n && count < max; i++) {
+                double x0 = (double)ranges[2 * i] / PANGO_SCALE, x1 = (double)ranges[2 * i + 1] / PANGO_SCALE;
+                out[count++] = (runway_run_rect){ line_no, r, first, last, x0, (double)logical.y / PANGO_SCALE, x1 - x0, (double)logical.height / PANGO_SCALE, baseline };
+            }
+            g_free(ranges);
+        }
+        line_no++;
+    } while (pango_layout_iter_next_line(it));
+    pango_layout_iter_free(it);
+    return count;
+}
+
+int runway_label_run_rects(GtkWidget *w, int width, const int *ends, int runs, runway_run_rect *out, int max) {
+    if (!GTK_IS_LABEL(w)) return 0;
+    PangoLayout *layout = label_layout(w, width);
+    int n = runway_layout_run_rects(layout, ends, runs, gtk_label_get_lines(GTK_LABEL(w)), out, max);
+    g_object_unref(layout);
+    return n;
 }
 
 static void app_chosen(GtkDialog *dialog, int response, gpointer data) {

@@ -13,6 +13,9 @@ import CoreGraphics
     public var contentSize: CGSize = .zero
     public weak var parent: HeadlessWidget?
     public var destroyed = false
+    public var effect = VisualEffect.none
+    /// Where an animation shows it (`.settled`: where it is).
+    public var presentation = WidgetPresentation.settled
     init(_ kind: WidgetKind) { self.kind = kind }
 
     public nonisolated var description: String { "HeadlessWidget" }
@@ -116,6 +119,11 @@ import CoreGraphics
     private var running = false
 
     public init() {}
+
+    /// Off unless a test is about animation.
+    public var animates = false
+    public func setEffect(_ widget: NativeWidget, _ effect: VisualEffect) { (widget as? HeadlessWidget)?.effect = effect }
+    public func setPresentation(_ widget: NativeWidget, _ presentation: WidgetPresentation) { (widget as? HeadlessWidget)?.presentation = presentation }
 
     public func makeWidget(_ kind: WidgetKind) -> NativeWidget {
         let w = HeadlessWidget(kind)

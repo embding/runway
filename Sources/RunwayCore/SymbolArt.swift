@@ -53,7 +53,7 @@ public enum SymbolArt {
     }
 
     struct Parts: Equatable { var base: String; var fill = false; var enclosure: Enclosure? = nil; var slash = false }
-    enum Enclosure: Equatable { case circle, square, bubble }
+    enum Enclosure: Equatable { case circle, square, bubble, shield }
 
     /// Splits an SF name into a mapped base and its variants, or nil when
     /// nothing in it is mapped.
@@ -77,6 +77,8 @@ public enum SymbolArt {
             case "square" where parts.enclosure == nil: parts.enclosure = .square
             // checkmark.bubble: a glyph in a speech bubble.
             case "bubble" where parts.enclosure == nil: parts.enclosure = .bubble
+            // checkmark.shield, but not a badge's (person.badge.shield.checkmark).
+            case "shield" where parts.enclosure == nil && !tokens.contains("badge"): parts.enclosure = .shield
             case "slash": parts.slash = true
             default: break  // badge, 2, rtl, ar, trianglebadge.exclamationmark…
             }
@@ -101,6 +103,7 @@ public enum SymbolArt {
             let outline = switch shape {
             case .circle: "<circle cx=\"12\" cy=\"12\" r=\"10\"/>"
             case .square: "<rect x=\"2.5\" y=\"2.5\" width=\"19\" height=\"19\" rx=\"5\"/>"
+            case .shield: "<path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/>"
             case .bubble: "<path d=\"M7.9 20A9 9 0 1 0 4 16.1L2 22Z\"/>"
             }
             // The glyph at about half size, its stroke kept at the outline's weight.

@@ -43,6 +43,14 @@ extension ResolveContext {
         if s == .defaultAction { host.defaultAction = action } else if s == .cancelAction { host.cancelAction = action } else { host.shortcuts.append((s.keyPress, action)) }
     }
 
+    /// A control's label in a form: several views (`Toggle(isOn:) { Text(…);
+    /// Text(…) }`) are its title and, smaller and dimmer under it, details.
+    func label<L: View>(_ label: L) -> [LayoutNode] {
+        guard env._inFormRow else { return resolve(label, "label") }
+        let nodes = with { $0[LabelPartsKey.self] = true }.resolve(label, "label")
+        return nodes.count > 1 ? [StackNode(axis: .vertical, alignment: 0, spacing: 2, children: nodes)] : nodes
+    }
+
     /// A row in a grouped form: label leading, control trailing.
     func formRow(label: [LayoutNode], control: [LayoutNode]) -> [LayoutNode] {
         if env._labelsHidden || label.isEmpty { return control }
@@ -103,10 +111,19 @@ public struct Button<Label: View>: View, PrimitiveView {
         p.prominent = env._buttonStyle == .borderedProminent || p.isDefault
         p.capsuleButton = env._mobilePreview && env[ButtonBorderShapeKey.self].isCapsule
 
+        // A custom PrimitiveButtonStyle makes the whole control, trigger included.
+        if let style = env._customPrimitiveStyle {
+            let lbl = label
+            let config = PrimitiveButtonStyleConfiguration(role: role, label: .init(resolveLabel: { c in c.resolve(lbl, "label") }), action: action)
+            return ctx.with { $0._customPrimitiveStyle = nil }.resolve(style.make(config), "styled")
+        }
+
         // A custom ButtonStyle decorates the label in a tap area.
         if let style = env._customButtonStyle {
             let lbl = label
-            let config = ButtonStyleConfiguration(label: .init(resolveLabel: { c in c.resolve(lbl, "label") }), isPressed: false, role: role)
+            let pressed = ctx.host.stateBox(ctx.path + "$pressed") { false }
+            events.onPress = { [weak pressed] down in if let pressed, pressed.value != down { pressed.set(down) } }
+            let config = ButtonStyleConfiguration(label: .init(resolveLabel: { c in c.resolve(lbl, "label") }), isPressed: pressed.value, role: role)
             let body = style.make(config)
             let content = ctx.with { $0._customButtonStyle = nil }.resolve(body, "styled")
             return [tapArea(ctx, content: content, events: events, props: p, item: item)]
@@ -174,6 +191,13 @@ public struct Button<Label: View>: View, PrimitiveView {
         }
         node.item = item
         return node
+    }
+}
+
+extension Button where Label == PrimitiveButtonStyleConfiguration.Label {
+    /// The button a custom PrimitiveButtonStyle is styling.
+    public init(_ configuration: PrimitiveButtonStyleConfiguration) {
+        label = configuration.label; role = configuration.role; action = configuration.action
     }
 }
 
@@ -266,7 +290,7 @@ public struct Toggle<Label: View>: View, PrimitiveView {
                 p.title = ""
                 let w = ctx.widget(.toggle(kind))
                 if let w { backend.update(w, props: p, events: events) }
-                return ctx.formRow(label: ctx.resolve(label, "label"), control: [WidgetNode(w, backend: backend, item: item)])
+                return ctx.formRow(label: ctx.label(label), control: [WidgetNode(w, backend: backend, item: item)])
             }
             let w = ctx.widget(.toggle(kind))
             if let w { backend.update(w, props: p, events: events) }
@@ -274,7 +298,7 @@ public struct Toggle<Label: View>: View, PrimitiveView {
         }
         let w = ctx.widget(.toggle(.switch))
         if let w { backend.update(w, props: p, events: events) }
-        return ctx.formRow(label: ctx.resolve(label, "label"), control: [WidgetNode(w, backend: backend, item: item)])
+        return ctx.formRow(label: ctx.label(label), control: [WidgetNode(w, backend: backend, item: item)])
     }
 }
 
@@ -323,7 +347,7 @@ public struct TextField<Label: View>: View, PrimitiveView {
         field.minWidth = 40
         // In a form, a field with a prompt shows its label leading.
         if env._inFormRow, prompt != nil, !title.isEmpty {
-            return ctx.formRow(label: ctx.resolve(label, "label"), control: [field])
+            return ctx.formRow(label: ctx.label(label), control: [field])
         }
         return [field]
     }
@@ -453,7 +477,7 @@ public struct Slider<Label: View>: View, PrimitiveView {
         n.flexibleWidth = true
         n.idealWidth = 150
         n.minWidth = 40
-        let lbl = Label.self == EmptyView.self ? [] : ctx.resolve(label, "label")
+        let lbl = Label.self == EmptyView.self ? [] : ctx.label(label)
         return ctx.formRow(label: lbl, control: [n])
     }
 }
@@ -493,7 +517,7 @@ public struct Stepper<Label: View>: View, PrimitiveView {
         let w = ctx.widget(.stepper)
         if let w { ctx.host.backend.update(w, props: p, events: events) }
         let n = WidgetNode(w, backend: ctx.host.backend)
-        return ctx.formRow(label: ctx.resolve(label, "label"), control: [n])
+        return ctx.formRow(label: ctx.label(label), control: [n])
     }
 }
 
@@ -570,7 +594,7 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
             frame.height = 32
             return [frame]
         }
-        let lbl = title.isEmpty ? [] : ctx.resolve(label, "label")
+        let lbl = title.isEmpty ? [] : ctx.label(label)
         return ctx.formRow(label: lbl, control: [control])
     }
 }
@@ -643,25 +667,38 @@ public struct Menu<Label: View, Content: View>: View, PrimitiveView {
         }
         var p = ctx.baseProps()
         p.title = title
-        p.bordered = !ctx.env._mobileToolbarItem && ctx.env._buttonStyle != .borderless && ctx.env._buttonStyle != .plain
-        p.hasContent = ctx.env._mobilePreview
-        if !p.hasContent, case let .symbol(s)? = ctx.plainTitle(label) == nil ? firstSymbol(ctx) : nil { p.image = .symbol(s) }
+        let plain = ctx.env._buttonStyle == .borderless || ctx.env._buttonStyle == .plain || ctx.env[MenuStyleKey.self] == "borderless"
+        p.bordered = !ctx.env._mobileToolbarItem && !plain
+        // Titles and symbols are the toolkit's to show; any other label is
+        // laid out here (and one without the chevron, which the toolkit adds).
+        let symbol = ctx.plainTitle(label) == nil ? firstSymbol(ctx) : nil
+        let hidesIndicator = ctx.env[MenuIndicatorKey.self] == .hidden
+        let isLabel = label is SwiftUI.Label<Text, Image>
+        p.hasContent = ctx.env._mobilePreview || (symbol == nil && !isLabel && ctx.plainTitle(label) == nil) || (hidesIndicator && !title.isEmpty && symbol == nil)
+        if !p.hasContent, case let .symbol(s)? = symbol { p.image = .symbol(s) }
         var events = WidgetEvents()
         events.menu = menu
         events.onTap = primaryAction
         let w = ctx.widget(.menuButton)
         if let w { ctx.host.backend.update(w, props: p, events: events) }
         if p.hasContent {
+            let mobile = ctx.env._mobilePreview
             let labelContext = ctx.with { env in
-                if env._foreground == nil { env._foreground = AnyShapeStyle(env._tint ?? .accentColor) }
+                if mobile, env._foreground == nil { env._foreground = AnyShapeStyle(env._tint ?? .accentColor) }
             }
-            let children = labelContext.resolve(label, "label")
+            var children = labelContext.resolve(label, "label")
+            if !mobile, !hidesIndicator {
+                let chevron = Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(.secondary)
+                children += labelContext.resolve(chevron, "indicator")
+            }
             let content = children.count == 1 ? children[0] : StackNode(axis: .horizontal, alignment: 0.5, spacing: 4, children: children)
             let backend = ctx.host.backend
             let node = ContainerNode(widget: w, backend: backend, content: content, sizing: .hug,
-                                     insets: w.map { backend.contentInsets($0) } ?? .zero)
-            let minimum = ctx.env._mobileToolbarItem ? (ctx.env._mobilePreviewProfile ?? .iphonePro).toolbarHeight : 36
-            node.minSize = CGSize(width: minimum, height: minimum)
+                                     insets: plain && !mobile ? .zero : w.map { backend.contentInsets($0) } ?? .zero)
+            if mobile {
+                let minimum = ctx.env._mobileToolbarItem ? (ctx.env._mobilePreviewProfile ?? .iphonePro).toolbarHeight : 36
+                node.minSize = CGSize(width: minimum, height: minimum)
+            }
             return [node]
         }
         return [WidgetNode(w, backend: ctx.host.backend, text: title)]
@@ -673,6 +710,9 @@ public struct Menu<Label: View, Content: View>: View, PrimitiveView {
         return nil
     }
 }
+
+struct MenuStyleKey: EnvironmentKey { static let defaultValue = "" }
+struct MenuIndicatorKey: EnvironmentKey { static let defaultValue = Visibility.automatic }
 
 extension Menu where Label == Text {
     public init(_ titleKey: LocalizedStringKey, @ViewBuilder content: () -> Content) { self.init(content: content) { Text(titleKey) } }
@@ -780,6 +820,10 @@ extension ProgressView where CurrentValueLabel == EmptyView {
 
 extension ProgressView where Label == Text, CurrentValueLabel == EmptyView {
     public init(_ titleKey: LocalizedStringKey) { value = nil; total = 1; label = Text(titleKey) }
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S) { value = nil; total = 1; label = Text(title) }
+    @_disfavoredOverload public init<S: StringProtocol, V: BinaryFloatingPoint>(_ title: S, value: V?, total: V = 1.0) {
+        self.value = value.map { Double($0) }; self.total = Double(total); label = Text(title)
+    }
     public init<V: BinaryFloatingPoint>(_ titleKey: LocalizedStringKey, value: V?, total: V = 1.0) {
         self.value = value.map { Double($0) }; self.total = Double(total); label = Text(titleKey)
     }
@@ -805,7 +849,7 @@ public struct ColorPicker<Label: View>: View, PrimitiveView {
         if let w { ctx.host.backend.update(w, props: p, events: events) }
         let n = WidgetNode(w, backend: ctx.host.backend)
         n.idealWidth = 44
-        let lbl = ctx.labelText(label).isEmpty ? [] : ctx.resolve(label, "label")
+        let lbl = ctx.labelText(label).isEmpty ? [] : ctx.label(label)
         return ctx.formRow(label: lbl, control: [n])
     }
 }

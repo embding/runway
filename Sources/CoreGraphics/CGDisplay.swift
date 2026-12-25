@@ -114,27 +114,6 @@ public enum CGEventServices {
     nonisolated(unsafe) public static var pressedButtons: (() -> Int)?
 }
 
-// MARK: PDF
-
-public enum CGPDFBox: Int32, Sendable { case mediaBox = 0, cropBox, bleedBox, trimBox, artBox }
-
-/// PDF documents can't be read here (no PDF renderer): opening one fails, as for an unreadable file.
-public final class CGPDFDocument: @unchecked Sendable {
-    public init?(_ url: CFURL) { return nil }
-    public init?(_ provider: CGDataProvider) { return nil }
-    public var numberOfPages: Int { 0 }
-    public func page(at pageNumber: Int) -> CGPDFPage? { nil }
-    public var isEncrypted: Bool { false }
-    public var isUnlocked: Bool { true }
-}
-public final class CGPDFPage: @unchecked Sendable {
-    public func getBoxRect(_ box: CGPDFBox) -> CGRect { .zero }
-    public var pageNumber: Int { 0 }
-    public var rotationAngle: Int32 { 0 }
-    public func getDrawingTransform(_ box: CGPDFBox, rect: CGRect, rotate: Int32, preserveAspectRatio: Bool) -> CGAffineTransform { .identity }
-}
-
-
 // MARK: Window levels
 
 public enum CGWindowLevelKey: Int32, Sendable {

@@ -41,7 +41,7 @@ import RunwayCore
     /// widgets are made.
     var dryRun = false
     /// The innermost scope (custom view) being resolved.
-    var scope: Scope?
+    var scope: _ViewScope?
 
     func child(_ component: String) -> ResolveContext {
         var c = self
@@ -72,7 +72,7 @@ import RunwayCore
 
 /// The scope whose body is running, for reads that register a dependency.
 enum ScopeReads {
-    nonisolated(unsafe) static weak var current: Scope?
+    nonisolated(unsafe) static weak var current: _ViewScope?
 }
 
 /// Storage a dynamic property links to, kept per path across renders.
@@ -80,7 +80,7 @@ final class StateBox<Value>: @unchecked Sendable {
     var value: Value
     weak var host: ViewHost?
     /// The scope whose body reads it (re-run when it changes).
-    weak var scope: Scope?
+    weak var scope: _ViewScope?
     /// Other scopes that read it while their bodies ran, through a Binding
     /// passed down: re-run too, as SwiftUI tracks a binding's reads.
     private var readers: [WeakScope] = []
@@ -103,8 +103,8 @@ final class StateBox<Value>: @unchecked Sendable {
 }
 
 final class WeakScope: @unchecked Sendable {
-    weak var scope: Scope?
-    init(_ s: Scope) { scope = s }
+    weak var scope: _ViewScope?
+    init(_ s: _ViewScope) { scope = s }
 }
 
 /// Implemented by @State, @Environment, @Bindable…: linked before a body runs.
@@ -127,9 +127,9 @@ extension DynamicProperty { public mutating func update() {} }
 
 /// A custom view's place in the graph: what it was resolved from, what it
 /// produced, and what it owns.
-@preconcurrency @MainActor public final class Scope {
+@preconcurrency @MainActor public final class _ViewScope {
     let path: String
-    weak var parent: Scope?
+    weak var parent: _ViewScope?
     /// The render generation that last saw it in the tree.
     var generation = 0
     /// Its last input; `nil` until first resolved.
@@ -150,10 +150,10 @@ extension DynamicProperty { public mutating func update() {} }
     /// Keys of host storage (state, widgets, effects) it touched directly.
     var ownKeys: [StorageKey] = []
     /// The scopes resolved within it, in order.
-    var children: [Scope] = []
+    var children: [_ViewScope] = []
     /// What its GeometryReaders' content (resolved at layout) last touched,
     /// per reader: kept alive and collected with it.
-    var late: [ObjectIdentifier: (keys: [StorageKey], scopes: [Scope])] = [:]
+    var late: [ObjectIdentifier: (keys: [StorageKey], scopes: [_ViewScope])] = [:]
 
     init(path: String) { self.path = path }
 }
@@ -222,9 +222,9 @@ final class ScopeNode: LayoutNode {
 
 /// Readers of @AppStorage keys, so a write re-runs every body that reads it.
 @MainActor enum AppStorageReaders {
-    final class Ref { weak var scope: Scope?; weak var host: ViewHost?; init(_ s: Scope?, _ h: ViewHost?) { scope = s; host = h } }
+    final class Ref { weak var scope: _ViewScope?; weak var host: ViewHost?; init(_ s: _ViewScope?, _ h: ViewHost?) { scope = s; host = h } }
     static var readers: [String: [Ref]] = [:]
-    static func add(_ key: String, scope: Scope?, host: ViewHost) {
+    static func add(_ key: String, scope: _ViewScope?, host: ViewHost) {
         var list = readers[key, default: []].filter { $0.host != nil }
         if !list.contains(where: { $0.scope === scope && $0.host === host }) { list.append(Ref(scope, host)) }
         readers[key] = list
@@ -268,23 +268,24 @@ final class ScopeNode: LayoutNode {
 
     // Incremental state.
     private var rootDirty = true
-    private var dirtyScopes: [Scope] = []
-    private var scopes: [String: Scope] = [:]
-    private let rootScope = Scope(path: "")
+    private var dirtyScopes: [_ViewScope] = []
+    private var scopes: [String: _ViewScope] = [:]
+    private let rootScope = _ViewScope(path: "")
     private var generation = 0
     /// The scope whose body is being resolved (state, widgets and effects
     /// touched now belong to it).
-    private var currentScope: Scope? {
+    private var currentScope: _ViewScope? {
         didSet { ScopeReads.current = currentScope }
     }
     /// GeometryReader resolves its content during layout: a size change
     /// must run bodies again.
     var readsGeometry = false
     private var pendingGC: GC = .none
-    private enum GC { case none, full, partial(keys: [StorageKey], scopes: [Scope]) }
+    private enum GC { case none, full, partial(keys: [StorageKey], scopes: [_ViewScope]) }
     /// Per native container: the children last sent to the toolkit.
     private var committed: [ObjectIdentifier: CommitRecord] = [:]
     private var commitGeneration = 0
+    private(set) lazy var animator = Animator(host: self)
 
     // Lifecycle.
     struct Appearance { var onDisappear: [() -> Void] = [] }
@@ -295,7 +296,7 @@ final class ScopeNode: LayoutNode {
     private var visitedTasks: Set<String> = []
     private var lastValues: [String: Any] = [:]
     /// Window-level actions bodies register; any change marks the scope
-    /// being resolved as volatile (see Scope.volatile).
+    /// being resolved as volatile (see _ViewScope.volatile).
     private var effectStamp = 0
     var shortcuts: [(RunwayCore.KeyPress, () -> Void)] = [] { didSet { effectStamp += 1 } }
     var defaultAction: (() -> Void)? { didSet { effectStamp += 1 } }
@@ -344,12 +345,14 @@ final class ScopeNode: LayoutNode {
     /// Everything may have changed: resolve from the root (reusing what
     /// provably didn't).
     public func invalidate() {
+        if let t = Transaction.current { animator.pending = t.effectiveAnimation }
         rootDirty = true
         scheduleRender()
     }
 
     /// `scope`'s own state changed.
-    func invalidate(scope: Scope?) {
+    func invalidate(scope: _ViewScope?) {
+        if let t = Transaction.current { animator.pending = t.effectiveAnimation }
         guard let scope, scope !== rootScope else { invalidate(); return }
         if !scope.dirty {
             scope.dirty = true
@@ -384,8 +387,8 @@ final class ScopeNode: LayoutNode {
     }
 
     private func resolveScope<V: View>(_ view: V, _ ctx: ResolveContext) -> [LayoutNode] {
-        let scope: Scope
-        if let s = scopes[ctx.path] { scope = s } else { scope = Scope(path: ctx.path); scopes[ctx.path] = scope }
+        let scope: _ViewScope
+        if let s = scopes[ctx.path] { scope = s } else { scope = _ViewScope(path: ctx.path); scopes[ctx.path] = scope }
         let parent = ctx.scope ?? rootScope
         scope.parent = parent
         // A scope belongs to the body running around it (reusing that body
@@ -406,7 +409,7 @@ final class ScopeNode: LayoutNode {
 
     /// Runs a scope's body: links its dynamic properties, resolves the
     /// body with its reads tracked, and records what it touched.
-    private func runBody(_ scope: Scope, _ input: ScopeInput) -> [LayoutNode] {
+    private func runBody(_ scope: _ViewScope, _ input: ScopeInput) -> [LayoutNode] {
         bodiesRun += 1
         scope.input = input
         scope.dirty = false
@@ -439,7 +442,7 @@ final class ScopeNode: LayoutNode {
         return nodes
     }
 
-    private func wrap(_ scope: Scope, _ nodes: [LayoutNode]) -> [LayoutNode] {
+    private func wrap(_ scope: _ViewScope, _ nodes: [LayoutNode]) -> [LayoutNode] {
         if scope.proxies.count == nodes.count {
             for (p, n) in zip(scope.proxies, nodes) { p.retarget(n) }
         } else {
@@ -449,7 +452,7 @@ final class ScopeNode: LayoutNode {
     }
 
     /// A reused scope and everything in it stay alive this render.
-    private func markAlive(_ scope: Scope) {
+    private func markAlive(_ scope: _ViewScope) {
         scope.generation = generation
         for k in scope.ownKeys { visit(k) }
         for c in scope.children { markAlive(c) }
@@ -474,7 +477,7 @@ final class ScopeNode: LayoutNode {
         if let s = currentScope { s.ownKeys.append(StorageKey(kind: kind, key: key)) }
         else if lateSink != nil { lateSink!.keys.append(StorageKey(kind: kind, key: key)) }
     }
-    private var lateSink: (keys: [StorageKey], scopes: [Scope])?
+    private var lateSink: (keys: [StorageKey], scopes: [_ViewScope])?
 
     /// Resolves content outside the normal walk: GeometryReader's, built at
     /// layout time for the size it gets. What it touches is kept alive by
@@ -485,7 +488,7 @@ final class ScopeNode: LayoutNode {
     /// Observable reads it makes (the content closure's own, outside any
     /// nested view's body) re-run `owner`, the view that holds the
     /// GeometryReader, as they would had it read them in its body.
-    func resolveLate(owner: Scope? = nil, reader: AnyObject? = nil, _ body: () -> [LayoutNode]) -> [LayoutNode] {
+    func resolveLate(owner: _ViewScope? = nil, reader: AnyObject? = nil, _ body: () -> [LayoutNode]) -> [LayoutNode] {
         let outer = currentScope, outerBuilding = LayoutNode.buildingScope, outerSink = lateSink
         currentScope = nil
         // Nodes made here belong to the owner: when a scope inside it runs
@@ -577,7 +580,7 @@ final class ScopeNode: LayoutNode {
     }
 
     /// The scope being resolved (AppStorage registers it as a reader).
-    var resolvingScope: Scope? { currentScope }
+    var resolvingScope: _ViewScope? { currentScope }
 
     func widget(_ key: String, _ kind: WidgetKind) -> NativeWidget {
         usedWidgets.insert(key)
@@ -610,6 +613,7 @@ final class ScopeNode: LayoutNode {
     private func destroy(_ w: NativeWidget) {
         WidgetKinds.set(w, nil)
         committed[ObjectIdentifier(w)] = nil
+        if animator.keeps(w) { return }
         backend.destroy(w)
     }
 
@@ -671,6 +675,9 @@ final class ScopeNode: LayoutNode {
         rendering = true
         scheduled = false
         renderCount += 1
+        animator.current = animator.pending
+        animator.pending = nil
+        defer { animator.current = nil }
         let metricsStart = RunwayMetrics.enabled ? RunwayMetrics.monoMillis() : 0
         let oldTitle = title
 
@@ -689,6 +696,8 @@ final class ScopeNode: LayoutNode {
         let origin = CGPoint(x: max(0, ((size.width - fitted.width) / 2).rounded()), y: max(0, ((size.height - fitted.height) / 2).rounded()))
         commitGeneration += 1
         let sink = PlacementSink(container: container, backend: backend, host: self)
+        sink.animation = animator.current
+        sink.removalAnimation = animator.current
         rootNode.place(CGRect(origin: origin, size: fitted), sink)
         sink.commit(contentSize: size)
         let tPlaced = RunwayMetrics.enabled ? RunwayMetrics.monoMillis() : 0
@@ -774,7 +783,7 @@ final class ScopeNode: LayoutNode {
         guard !tops.isEmpty else { return dirty.allSatisfy { !$0.dirty || scopes[$0.path] !== $0 } }
         beginPass()
         var oldKeys: [StorageKey] = []
-        var oldScopes: [Scope] = []
+        var oldScopes: [_ViewScope] = []
         for d in tops {
             guard !d.volatile, let input = d.input else { return false }
             collect(d, keys: &oldKeys, scopes: &oldScopes)
@@ -793,7 +802,7 @@ final class ScopeNode: LayoutNode {
         return true
     }
 
-    private func collect(_ s: Scope, keys: inout [StorageKey], scopes list: inout [Scope]) {
+    private func collect(_ s: _ViewScope, keys: inout [StorageKey], scopes list: inout [_ViewScope]) {
         keys += s.ownKeys
         for c in s.children { list.append(c); collect(c, keys: &keys, scopes: &list) }
         for (_, l) in s.late {
@@ -860,6 +869,8 @@ final class ScopeNode: LayoutNode {
         var children: [(NativeWidget, CGRect)]
         var contentSize: CGSize
         var generation: Int
+        /// How each child was placed (in an animated render).
+        var motions: [PlacementMotion] = []
         init(container: NativeWidget, children: [(NativeWidget, CGRect)], contentSize: CGSize, generation: Int) {
             self.container = container; self.children = children; self.contentSize = contentSize; self.generation = generation
         }
@@ -867,11 +878,17 @@ final class ScopeNode: LayoutNode {
 
     /// Sends a container's children to the toolkit unless they and their
     /// frames are what it already has.
-    func commit(_ container: NativeWidget, _ children: [(NativeWidget, CGRect)], contentSize: CGSize) {
+    func commit(_ container: NativeWidget, _ children: [(NativeWidget, CGRect)], contentSize: CGSize,
+                motions: [PlacementMotion] = [], removal: Animation? = nil) {
         let id = ObjectIdentifier(container)
+        var shown = children
+        if animator.concerns(motions, removal: removal) {
+            shown = animator.commit(container, old: committed[id].flatMap { $0.container === container ? $0 : nil }, new: children, motions: motions, removal: removal)
+        }
+        defer { committed[id]?.motions = motions }
         if let r = committed[id], r.container === container {
             r.generation = commitGeneration
-            if r.contentSize == contentSize, r.children.count == children.count,
+            if shown.count == children.count, r.contentSize == contentSize, r.children.count == children.count,
                zip(r.children, children).allSatisfy({ $0.0 === $1.0 && $0.1 == $1.1 }) {
                 return
             }
@@ -880,8 +897,27 @@ final class ScopeNode: LayoutNode {
         } else {
             committed[id] = CommitRecord(container: container, children: children, contentSize: contentSize, generation: commitGeneration)
         }
-        backend.setChildren(container, children, contentSize: contentSize)
+        backend.setChildren(container, shown, contentSize: contentSize)
     }
+
+    /// What a widget's (or its scroll document's) container last held.
+    func committedChildren(of w: NativeWidget) -> [NativeWidget] {
+        let record = committed[ObjectIdentifier(w)] ?? (WidgetKinds.kind(of: w).map(Self.mayContain) == true ? committed[ObjectIdentifier(backend.childContainer(w))] : nil)
+        return record?.children.map(\.0) ?? []
+    }
+    private static func mayContain(_ k: WidgetKind) -> Bool {
+        switch k {
+        case .container, .scroll, .tapArea, .button, .menuButton: return true
+        default: return false
+        }
+    }
+    /// Shows a container's children again, adjusted (a removed view's gone).
+    func recommit(_ container: ObjectIdentifier, _ adjust: ([(NativeWidget, CGRect)]) -> [(NativeWidget, CGRect)]) {
+        guard let r = committed[container] else { return }
+        backend.setChildren(r.container, adjust(r.children), contentSize: r.contentSize)
+    }
+    /// Whether this render's tree has the widget.
+    func isUsed(_ w: NativeWidget) -> Bool { widgets.contains { $0.value.1 === w && usedWidgets.contains($0.key) } }
 
     private static var firstFrameReported = false
     private func reportRender(since start: Double, phases: [Double]) {
@@ -935,6 +971,7 @@ final class ScopeNode: LayoutNode {
         appeared.removeAll()
         for (_, p) in presentations { p.dismissWindow() }
         presentations.removeAll()
+        animator.stop()
         for (_, (_, w)) in widgets { destroy(w) }
         widgets.removeAll()
         committed.removeAll()
@@ -953,7 +990,7 @@ struct UncheckedBox<T>: @unchecked Sendable {
 /// A scope to invalidate from Observation's (Sendable) change callback.
 struct UncheckedScopeRef: @unchecked Sendable {
     weak var host: ViewHost?
-    weak var scope: Scope?
+    weak var scope: _ViewScope?
     @MainActor func invalidate() {
         guard let host else { return }
         if let scope { host.invalidate(scope: scope) } else { host.invalidate() }
@@ -974,10 +1011,17 @@ struct UncheckedScopeRef: @unchecked Sendable {
     /// scrolled).
     var hostOrigin: CGPoint = .zero
     var items: [(NativeWidget, CGRect)] = []
+    /// How the items get to their places, and what those that went do.
+    var motions: [PlacementMotion] = []
+    var animation: Animation?
+    var removalAnimation: Animation?
+    /// The transition of the view being placed and its frame here.
+    var transition: (AnyTransition, CGRect)?
     init(container: NativeWidget, backend: Backend, host: ViewHost? = nil) { self.container = container; self.backend = backend; self.host = host }
 
     func add(_ widget: NativeWidget, _ frame: CGRect) {
         items.append((widget, frame.offsetBy(dx: -offset.x, dy: -offset.y).integralRounded))
+        motions.append(PlacementMotion(animation: animation, transition: transition))
     }
 
     /// A sink for a nested native container whose origin is `frame.origin`.
@@ -987,11 +1031,13 @@ struct UncheckedScopeRef: @unchecked Sendable {
         s.scrollDocument = scrollDocument
         s.documentOrigin = documentOrigin
         s.hostOrigin = hostOrigin
+        s.animation = animation
+        s.removalAnimation = animation
         return s
     }
 
     func commit(contentSize: CGSize) {
-        if let host { host.commit(container, items, contentSize: contentSize) } else { backend.setChildren(container, items, contentSize: contentSize) }
+        if let host { host.commit(container, items, contentSize: contentSize, motions: motions, removal: removalAnimation) } else { backend.setChildren(container, items, contentSize: contentSize) }
     }
 }
 

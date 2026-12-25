@@ -152,7 +152,7 @@ open class NSTextStorage: NSMutableAttributedString, @unchecked Sendable {
     }
     public required init?(coder: NSCoder) { fatalError("NSCoder isn't supported") }
 
-    open func addLayoutManager(_ lm: NSLayoutManager) { layoutManagers.append(lm); MainActor.assumeIsolated { lm.textStorage = self } }
+    open func addLayoutManager(_ lm: NSLayoutManager) { layoutManagers.append(lm); MainActor.assumeIsolated { lm.textStorage = self; lm.dropFreeLayout() } }
     open func removeLayoutManager(_ lm: NSLayoutManager) { layoutManagers.removeAll { $0 === lm } }
 
     // MARK: Reading
@@ -320,6 +320,7 @@ open class NSTextStorage: NSMutableAttributedString, @unchecked Sendable {
         let newRange = NSRange(location: range.location, length: range.length + delta)
         editedRange = editedRange.location == NSNotFound ? newRange : NSUnionRange(editedRange, newRange)
         changeInLength += delta
+        for lm in layoutManagers { lm.dropFreeLayout() }
         // Changes the delegate makes while editing is processed (attribute
         // fixes in didProcessEditing) join this round, as in AppKit, rather
         // than starting another.
@@ -491,7 +492,7 @@ open class NSLayoutManager: NSObject {
     weak var textView: NSTextView?
     public override init() { super.init() }
 
-    open func addTextContainer(_ c: NSTextContainer) { textContainers.append(c); c.layoutManager = self }
+    open func addTextContainer(_ c: NSTextContainer) { textContainers.append(c); dropFreeLayout(); c.layoutManager = self }
     open func insertTextContainer(_ c: NSTextContainer, at i: Int) { textContainers.insert(c, at: i); c.layoutManager = self }
     open func removeTextContainer(at i: Int) { textContainers.remove(at: i) }
     open func replaceTextStorage(_ s: NSTextStorage) { s.addLayoutManager(self) }
@@ -639,16 +640,32 @@ open class NSLayoutManager: NSObject {
     private var containerOrigin: CGPoint { onMainThread { textView?.textContainerOrigin ?? .zero } }
     private var containerWidth: CGFloat { textContainers.first?.size.width ?? onMainThread { textView?.bounds.width ?? 0 } }
 
+    /// The lines of text no view shows, until it or the container changes.
+    private var freeCache: FreeTextLayout?
+    func dropFreeLayout() { freeCache = nil }
+    @MainActor private var freeLayout: FreeTextLayout? {
+        guard textView == nil, let textStorage, let container = textContainers.first else { return nil }
+        if let freeCache { return freeCache }
+        let l = FreeTextLayout(textStorage, container: container)
+        freeCache = l
+        return l
+    }
+
     /// Where a glyph is laid out, in the view.
     private func layout(_ i: Int) -> TextCharacterLayout? {
         onMainThread {
-            guard let tv = textView, numberOfGlyphs > 0 else { return nil }
+            guard numberOfGlyphs > 0 else { return nil }
+            guard let tv = textView else { return freeLayout?.character(at: max(0, min(i, numberOfGlyphs - 1))) }
             return tv.characterLayout(at: max(0, min(i, numberOfGlyphs)))
         }
     }
 
     @preconcurrency @MainActor open func usedRect(for container: NSTextContainer) -> CGRect {
-        guard let tv = textView else { return .zero }
+        guard let tv = textView else {
+            guard let free = freeLayout else { return .zero }
+            let s = free.usedSize
+            return CGRect(x: 0, y: 0, width: s.width + container.lineFragmentPadding, height: s.height)
+        }
         let o = tv.textContainerOrigin
         return CGRect(x: 0, y: 0, width: container.size.width, height: max(0, tv.textHeight - o.y - tv.textContainerInset.height))
     }
@@ -670,14 +687,19 @@ open class NSLayoutManager: NSObject {
     }
     open func lineFragmentRect(forGlyphAt i: Int, effectiveRange: UnsafeMutablePointer<NSRange>?) -> NSRect {
         guard let l = layout(i) else { effectiveRange?.pointee = NSRange(location: 0, length: 0); return .zero }
-        if let effectiveRange { effectiveRange.pointee = lineGlyphRange(at: i, top: l.rect.minY) }
+        if let effectiveRange {
+            let free = onMainThread { freeLayout?.lines.last { $0.range.location <= i }?.range }
+            effectiveRange.pointee = free ?? lineGlyphRange(at: i, top: l.rect.minY)
+        }
         return CGRect(x: 0, y: l.lineTop - containerOrigin.y, width: containerWidth, height: l.lineBottom - l.lineTop)
     }
     open func lineFragmentRect(forGlyphAt i: Int, effectiveRange: UnsafeMutablePointer<NSRange>?, withoutAdditionalLayout: Bool) -> NSRect {
         lineFragmentRect(forGlyphAt: i, effectiveRange: effectiveRange)
     }
     open func lineFragmentUsedRect(forGlyphAt i: Int, effectiveRange: UnsafeMutablePointer<NSRange>?) -> NSRect {
-        lineFragmentRect(forGlyphAt: i, effectiveRange: effectiveRange)
+        let r = lineFragmentRect(forGlyphAt: i, effectiveRange: effectiveRange)
+        guard let line = onMainThread({ freeLayout?.lines.last { $0.range.location <= i } }) else { return r }
+        return CGRect(x: line.x, y: r.minY, width: line.width, height: r.height)
     }
     open func lineFragmentUsedRect(forGlyphAt i: Int, effectiveRange: UnsafeMutablePointer<NSRange>?, withoutAdditionalLayout: Bool) -> NSRect {
         lineFragmentUsedRect(forGlyphAt: i, effectiveRange: effectiveRange)
@@ -698,7 +720,7 @@ open class NSLayoutManager: NSObject {
     }
     open func glyphIndex(for point: NSPoint, in container: NSTextContainer, fractionOfDistanceThroughGlyph: UnsafeMutablePointer<CGFloat>?) -> Int {
         let o = containerOrigin
-        let i = onMainThread { textView?.characterIndex(at: CGPoint(x: point.x + o.x, y: point.y + o.y)) ?? 0 }
+        let i = onMainThread { textView?.characterIndex(at: CGPoint(x: point.x + o.x, y: point.y + o.y)) ?? freeLayout?.characterIndex(at: point) ?? 0 }
         if let f = fractionOfDistanceThroughGlyph {
             f.pointee = 0
             if let l = layout(i), l.rect.width > 0 { f.pointee = max(0, min(1, (point.x + o.x - l.rect.minX) / l.rect.width)) }
@@ -845,12 +867,18 @@ open class NSLayoutManager: NSObject {
 }
 
 open class NSTextContainer: NSObject {
-    open var size: CGSize
+    open var size: CGSize {
+        didSet {
+            guard size != oldValue else { return }
+            layoutManager?.dropFreeLayout()
+            if size.width != oldValue.width { onMainThread { textView?.containerWidthChanged() } }
+        }
+    }
     open var containerSize: CGSize { get { size } set { size = newValue } }
     open var widthTracksTextView = true
     open var heightTracksTextView = false
-    open var lineFragmentPadding: CGFloat = 5
-    open var maximumNumberOfLines = 0
+    open var lineFragmentPadding: CGFloat = 5 { didSet { layoutManager?.dropFreeLayout() } }
+    open var maximumNumberOfLines = 0 { didSet { layoutManager?.dropFreeLayout() } }
     open var lineBreakMode: NSLineBreakMode = .byWordWrapping
     open weak var layoutManager: NSLayoutManager?
     @preconcurrency @MainActor open weak var textView: NSTextView?
@@ -1024,6 +1052,7 @@ open class NSTextView: NSText {
         guard r.length > 0 else { return false }
         switch type {
         case .string: return pboard.setString((string as NSString).substring(with: r), forType: .string)
+        case .rtf: return textStorage.map { pboard.setData($0.attributedSubstring(from: r)._rtf, forType: .rtf) } ?? false
         default: return false
         }
     }
@@ -1389,6 +1418,11 @@ open class NSTextView: NSText {
         return run
     }
 
+    /// A container of a width of its own wraps the text there.
+    func containerWidthChanged() {
+        if configured, textContainer?.widthTracksTextView == false { configure() }
+    }
+
     private func configure() {
         guard hasRichBackend, let ak = Runway.appKit else { return }
         var c = TextViewConfig()
@@ -1399,7 +1433,7 @@ open class NSTextView: NSText {
         let o = textContainerOrigin
         // The text sits at the container's origin; below it the inset's room
         // (an override may move the origin within the insets).
-        let containerWidth = textContainer.map { $0.widthTracksTextView ? bounds.width - 2 * textContainerInset.width : $0.size.width } ?? bounds.width
+        let containerWidth = textContainer.map { $0.widthTracksTextView || $0.size.width <= 0 ? bounds.width - 2 * textContainerInset.width : $0.size.width } ?? bounds.width
         let trailing = max(0, bounds.width - o.x - containerWidth)
         c.insets = EdgeInsetsValue(top: max(0, o.y), leading: o.x + padding,
                                    bottom: max(0, 2 * textContainerInset.height - o.y), trailing: (bounds.width > 0 ? trailing : textContainerInset.width) + padding)
@@ -1992,11 +2026,15 @@ open class NSTextView: NSText {
     open override func draw(_ dirtyRect: NSRect) {
         if let lm = layoutManager, let tc = textContainer, lm.numberOfGlyphs > 0 {
             let glyphs = lm.glyphRange(for: tc)
+            drawBackground(in: dirtyRect)
             lm.drawBackground(forGlyphRange: glyphs, at: textContainerOrigin)
             lm.drawGlyphs(forGlyphRange: glyphs, at: textContainerOrigin)
         }
         textDrawingSplit = NSGraphicsContext.current?.cgContext.displayList.ops.count
     }
+    /// Draws what's behind the text; the toolkit fills `backgroundColor`
+    /// itself, so this has nothing of its own to draw.
+    open func drawBackground(in rect: NSRect) {}
     /// Where the drawing under the text ends in the recording.
     private var textDrawingSplit: Int?
 

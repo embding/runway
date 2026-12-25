@@ -475,6 +475,10 @@ enum MacTheme {
         }
         menubutton > button.image-button { padding: 0 6px; }
         menubutton > button.flat { padding: 0 4px; }
+        /* A borderless menu's own label: the label is all there is to see. */
+        menubutton.rw-bare > button, menubutton.rw-bare > button:hover, menubutton.rw-bare > button:active, menubutton.rw-bare > button:checked {
+          all: unset; }
+        menubutton.rw-bare > button:focus-visible { outline: 2px solid \(p.accentRing); border-radius: 6px; }
 
         /* ---- Steppers ---- */
         box.rw-stepper {
@@ -643,6 +647,14 @@ enum MacTheme {
            top of the screen there), the title. */
         windowhandle.rw-titlebar { min-height: 28px; padding: 0 8px 0 10px; }
         windowhandle.rw-titlebar.rw-titlebar-merged { min-height: 0; padding: 0; border: none; box-shadow: none; }
+        button.rw-window-button { min-width: 0; min-height: 0; padding: 0; margin: 0; border: none; border-radius: 99px; box-shadow: none;
+            font-size: 10px; font-weight: 800; line-height: 8px; color: transparent; }
+        button.rw-window-button:hover, button.rw-window-button.rw-lit { color: rgba(0, 0, 0, 0.55); }
+        button.rw-window-close { background: #ff5f57; }
+        button.rw-window-minimize { background: #febc2e; }
+        button.rw-window-zoom { background: #28c840; }
+        button.rw-window-button:active { filter: brightness(0.85); }
+        window:backdrop button.rw-window-button:not(.rw-lit):not(:hover) { background: \(isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(0, 0, 0, 0.14)"); }
         windowcontrols.rw-band-controls { margin: 0; }
         windowhandle.rw-titlebar windowcontrols { margin: 0 12px 0 0; }
         .rw-titlebar-title { font-weight: bold; font-size: 13px; padding: 0 12px; }

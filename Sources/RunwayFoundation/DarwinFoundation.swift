@@ -479,15 +479,15 @@ open class NSAppleScript: NSObject, @unchecked Sendable {
         [errorMessage: "AppleScript is not available on this platform.", errorNumber: -1750,
          errorBriefMessage: "AppleScript is not available."] as NSDictionary
     }
-    open func compileAndReturnError(_ errorInfo: AutoreleasingUnsafeMutablePointer<NSDictionary?>?) -> Bool {
+    open func compileAndReturnError(_ errorInfo: UnsafeMutablePointer<NSDictionary?>?) -> Bool {
         errorInfo?.pointee = Self.unavailable
         return false
     }
-    open func executeAndReturnError(_ errorInfo: AutoreleasingUnsafeMutablePointer<NSDictionary?>?) -> NSAppleEventDescriptor {
+    open func executeAndReturnError(_ errorInfo: UnsafeMutablePointer<NSDictionary?>?) -> NSAppleEventDescriptor {
         errorInfo?.pointee = Self.unavailable
         return NSAppleEventDescriptor.null()
     }
-    open func executeAppleEvent(_ event: NSAppleEventDescriptor, error errorInfo: AutoreleasingUnsafeMutablePointer<NSDictionary?>?) -> NSAppleEventDescriptor {
+    open func executeAppleEvent(_ event: NSAppleEventDescriptor, error errorInfo: UnsafeMutablePointer<NSDictionary?>?) -> NSAppleEventDescriptor {
         errorInfo?.pointee = Self.unavailable
         return NSAppleEventDescriptor.null()
     }
